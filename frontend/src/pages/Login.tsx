@@ -1,31 +1,61 @@
-import { useState } from 'react'
-import { setAuthToken } from '../api/client'
+import { IDENTITY_URL, loadAuthToken, logout } from '../api/client'
 import { Icon } from '../utils/icons'
 
-function Login() {
-  const [token, setToken] = useState('')
-  const [saved, setSaved] = useState(false)
+function decodeClaims(token: string): { email?: string; nickname?: string } {
+  try {
+    const part = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
+    const padded = part + '='.repeat((4 - (part.length % 4)) % 4)
+    return JSON.parse(atob(padded))
+  } catch {
+    return {}
+  }
+}
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault()
-    setAuthToken(token.trim())
-    setSaved(true)
+function Login() {
+  const token = loadAuthToken()
+  const claims = token ? decodeClaims(token) : null
+
+  const goToIdentity = () => {
+    const returnTo = `${window.location.origin}/login`
+    window.location.href = `${IDENTITY_URL}/?return_to=${encodeURIComponent(returnTo)}`
+  }
+
+  if (claims) {
+    return (
+      <div>
+        <h2>Account</h2>
+        <p>
+          Accesso come <strong>{claims.nickname || claims.email}</strong>
+          {claims.nickname && claims.email ? ` (${claims.email})` : ''}
+        </p>
+        <button
+          onClick={() => (window.location.href = IDENTITY_URL + '/')}
+          aria-label="Gestisci profilo"
+          title="Gestisci profilo"
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}
+        >
+          <Icon name="edit" size={18} /> Gestisci profilo POPOSTAPO
+        </button>
+        <br />
+        <button
+          onClick={logout}
+          aria-label="Esci"
+          title="Esci"
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginTop: 12 }}
+        >
+          <Icon name="logout" size={18} /> Esci
+        </button>
+      </div>
+    )
   }
 
   return (
     <div>
       <h2>Accedi</h2>
-      <p>Incolla qui il token JWT per testare il prototipo.</p>
-      <form onSubmit={handleSubmit}>
-        <textarea
-          value={token}
-          onChange={(e) => setToken(e.target.value)}
-          rows={6}
-          placeholder="eyJhbGciOiJIUzI1NiIs..."
-        />
-        <button type="submit" aria-label="Salva token" title="Salva token" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><Icon name="save" size={18} /></button>
-      </form>
-      {saved && <p style={{ color: 'green' }}>Token salvato.</p>}
+      <p>Verrai portato alla pagina account POPOSTAPO condivisa tra le applicazioni.</p>
+      <button onClick={goToIdentity} aria-label="Accedi" title="Accedi" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+        <Icon name="login" size={18} /> Accedi con POPOSTAPO
+      </button>
     </div>
   )
 }

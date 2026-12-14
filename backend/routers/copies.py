@@ -11,7 +11,7 @@ from ..auth import get_current_user_uuid
 from ..models import AcquisitionType, Author, Copy, CopyEnrichmentJob, Edition, EditionVariant, EditionsWork, Friend, Library, Membre, Publisher, Reading, Shelf, Work, WorksAuthor
 from ..routers.editions import _ensure_edition_creator, _resolve_edition_variant
 from ..schemas import CopyDraftCreate, CopyDraftResponse, EnrichmentJobResponse, CopyConfirm, CopyConfirmResponse, CopyListItem, CopyUpdate
-from ..services.enrichment import process_enrichment_job, _variant_to_dict
+from ..services.enrichment import process_enrichment_job, _local_edition_to_dict, _variant_to_dict
 from ..services.confirmation import confirm_copy_from_job
 from ..services.barcode import decode_barcode_image
 
@@ -234,30 +234,17 @@ def list_copies(
     owner_uuid: str = Depends(get_current_user_uuid),
 ):
     copies = db.query(Copy).filter_by(owner_uuid=uuid_module.UUID(owner_uuid)).order_by(Copy.id.desc()).all()
+    edition_cache: dict[int, dict] = {}
     results = []
     for copy in copies:
         edition = db.query(Edition).filter_by(id=copy.edition_id).first()
+        # Draft/abandoned copies (no edition linked) are not library items.
         if not edition:
-            results.append({
-                "copy_id": copy.id,
-                "edition_id": None,
-                "status": copy.status,
-                "title": None,
-                "author": None,
-                "covers": None,
-                "publisher": None,
-                "pages": None,
-                "acquisition_date": None,
-                "acquisition_type_name": None,
-                "shelf_name": None,
-                "library_name": None,
-                "condition_note": copy.condition_note,
-                "acquisition_friend_id": None,
-                "friend_name": None,
-                "reading_status": None,
-                "reading_id": None,
-            })
             continue
+        # The same serializer used by search: the card gets identical data everywhere.
+        if edition.id not in edition_cache:
+            edition_cache[edition.id] = _local_edition_to_dict(edition, db)
+        edition_data = edition_cache[edition.id]
         # Find first linked work via editions_works
         edition_work = db.query(EditionsWork).filter_by(edition_id=edition.id).first()
         work = db.query(Work).filter_by(id=edition_work.work_id).first() if edition_work else None
@@ -297,6 +284,8 @@ def list_copies(
             "covers": (variant_data or {}).get("covers") or edition.covers,
             "publisher": publisher.name if publisher else None,
             "pages": variant.pages if variant and variant.pages else edition.pages,
+            "isbn": edition.isbn13 or edition.isbn10,
+            "edition": edition_data,
             "acquisition_date": copy.acquisition_date,
             "acquisition_type_name": acq_type.name_ita or acq_type.name if acq_type else None,
             "shelf_name": shelf.name if shelf else None,
@@ -367,6 +356,8 @@ def _copy_to_list_item(copy: Copy, db: Session) -> dict:
         "covers": (variant_data or {}).get("covers") or edition.covers,
         "publisher": publisher.name if publisher else None,
         "pages": variant.pages if variant and variant.pages else edition.pages,
+        "isbn": edition.isbn13 or edition.isbn10,
+        "edition": _local_edition_to_dict(edition, db) if edition else None,
         "acquisition_date": copy.acquisition_date,
         "acquisition_type_name": (acq_type.name_ita or acq_type.name) if acq_type else None,
         "shelf_name": shelf.name if shelf else None,

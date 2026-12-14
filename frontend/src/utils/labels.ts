@@ -91,9 +91,7 @@ export const readingListLabels = {
 
 export const libraryLabels = {
   title: 'La mia libreria',
-  pending: 'In attesa di sync',
-  confirmed: 'Copie confermate',
-  empty: 'Nessuna copia confermata.',
+  empty: 'Nessuna copia nella libreria.',
   noCover: 'No cover',
 }
 

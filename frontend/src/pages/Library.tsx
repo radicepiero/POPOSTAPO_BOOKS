@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import client from '../api/client'
-import { db } from '../db'
 import CopyFormModal from '../components/CopyFormModal'
 import EditionCard from '../components/EditionCard'
 import { CopyItem, copyToCandidate } from '../services/bibliographicMappers'
@@ -18,23 +17,15 @@ function Library() {
   const [searchParams] = useSearchParams()
   const editionId = Number(searchParams.get('edition_id'))
   const [copies, setCopies] = useState<CopyItem[]>([])
-  const [pending, setPending] = useState<any[]>([])
   const [editingCopy, setEditingCopy] = useState<CopyItem | null>(null)
   const [menuCopyId, setMenuCopyId] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const load = async () => {
-    const localPending = await db.pendingCopies.toArray()
     try {
       const { data } = await client.get('/copies')
-      const serverCopies: CopyItem[] = Array.isArray(data) ? data : data.items || []
-      const approvedIds = new Set(serverCopies.filter((copy) => copy.status === 'approved').map((copy) => copy.copy_id))
-      const completed = localPending.filter((copy) => copy.copyId && approvedIds.has(copy.copyId))
-      await db.pendingCopies.bulkDelete(completed.flatMap((copy) => copy.id ? [copy.id] : []))
-      setPending(localPending.filter((copy) => !copy.copyId || !approvedIds.has(copy.copyId)))
-      setCopies(serverCopies)
+      setCopies(Array.isArray(data) ? data : data.items || [])
     } catch {
-      setPending(localPending)
       setError('Catalogo server non disponibile offline')
     }
   }
@@ -79,18 +70,6 @@ function Library() {
     <div>
       <h2>{libraryLabels.title}</h2>
       {error && <div className="error">{error}</div>}
-      {pending.length > 0 && (
-        <>
-          <h3>{libraryLabels.pending}</h3>
-          {pending.map((c) => (
-            <div className="card" key={`pending-${c.id}`}>
-              <p>Copia #{c.copyId} — {c.isbn || 'senza ISBN'}</p>
-              <p>Stato: {c.status}</p>
-            </div>
-          ))}
-        </>
-      )}
-      <h3>{libraryLabels.confirmed}</h3>
       {displayedCopies.map((c) => (
         <EditionCard
           key={c.copy_id}
@@ -106,7 +85,7 @@ function Library() {
                 {(c.library_name || c.shelf_name) && (
                   <p style={{ margin: '0.15rem 0' }}>{[c.library_name, c.shelf_name].filter(Boolean).join(' · ')}</p>
                 )}
-                {c.variant_label && <p style={{ margin: '0.15rem 0' }}>{c.variant_label}</p>}
+                {c.variant_label && (c.edition?.variants?.length ?? 0) > 1 && <p style={{ margin: '0.15rem 0' }}>{c.variant_label}</p>}
                 {c.reading_status ? (
                   <p style={{ margin: '0.15rem 0' }}>Stato lettura: <strong>{c.reading_status === 'active' ? 'in corso' : c.reading_status === 'finished' ? 'terminata' : c.reading_status === 'wishlist' ? 'wishlist' : c.reading_status}</strong></p>
                 ) : (

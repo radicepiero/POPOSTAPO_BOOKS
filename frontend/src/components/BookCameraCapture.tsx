@@ -19,20 +19,42 @@ export default function BookCameraCapture({ onCapture, onClose }: Props) {
   const [cropping, setCropping] = useState(false)
 
   const startCamera = async () => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment' },
-      })
-      streamRef.current = stream
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream
-        videoRef.current.play()
-      }
-      setStatus('Inquadra il libro e premi Scatta')
-    } catch (err: any) {
-      setError('Impossibile accedere alla fotocamera: ' + (err.message || err))
-      setStatus('Errore fotocamera')
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError('La fotocamera non è disponibile: serve una connessione sicura (HTTPS) o localhost. Puoi comunque caricare una foto.')
+      setStatus('')
+      return
     }
+    const attempts: MediaStreamConstraints[] = [
+      { video: { facingMode: { ideal: 'environment' } } },
+      { video: true },
+    ]
+    let lastError: any = null
+    for (const constraints of attempts) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia(constraints)
+        streamRef.current = stream
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream
+          videoRef.current.play()
+        }
+        setError(null)
+        setStatus('Inquadra il libro e premi Scatta')
+        return
+      } catch (err: any) {
+        lastError = err
+      }
+    }
+    setError('Impossibile accedere alla fotocamera: ' + (lastError?.message || lastError || 'errore sconosciuto'))
+    setStatus('Errore fotocamera')
+  }
+
+  const loadFile = (file?: File | null) => {
+    if (!file) return
+    stopCamera()
+    if (captured) URL.revokeObjectURL(captured)
+    setCapturedFile(file)
+    setCaptured(URL.createObjectURL(file))
+    setStatus('')
   }
 
   const stopCamera = () => {
@@ -143,7 +165,13 @@ export default function BookCameraCapture({ onCapture, onClose }: Props) {
             <button type="button" onClick={confirm} disabled={!capturedFile} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}><Icon name="useThis" size={14} />{buttonLabels.usePhoto}</button>
           </>
         ) : (
-          <button type="button" onClick={takePhoto} disabled={capturing} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}><Icon name="useThis" size={14} />{capturing ? 'Scatto...' : buttonLabels.takePhoto}</button>
+          <>
+            <button type="button" onClick={takePhoto} disabled={capturing} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}><Icon name="useThis" size={14} />{capturing ? 'Scatto...' : buttonLabels.takePhoto}</button>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', padding: '0.75rem 1rem', borderRadius: '0.5rem', background: '#555', color: '#fff', cursor: 'pointer' }}>
+              <Icon name="upload" size={14} />Carica foto
+              <input type="file" accept="image/*" onChange={(event) => { loadFile(event.target.files?.[0]); event.target.value = '' }} style={{ display: 'none' }} />
+            </label>
+          </>
         )}
       </div>
     </div>

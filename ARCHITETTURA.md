@@ -56,6 +56,23 @@ Esemplare fisico posseduto da un utente.
 - Condizione
 - Note personali
 
+## 2.1 Zone di visibilità dei dati
+
+Il progetto distingue tre zone di visibilità, che coincidono con il confine GDPR:
+
+| zona | contenuto | visibilità |
+|---|---|---|
+| **catalogo generale condiviso** | opere, edizioni, varianti, immagini di variante | pubblico: visibile a tutti gli utenti |
+| **copie personali** | le copie dell'utente e i loro record (note, condizioni, provenienza, dediche, ex-libris, foto dell'esemplare) | privato: solo il proprietario |
+| **copie condivise** *(futuro)* | copie personali rese visibili ad altri utenti | controllata, decisa dal proprietario |
+
+Regole:
+
+- le personalizzazioni post-stampa (dediche, ex-libris, timbri, note, foto dell'esemplare) appartengono alla **copia personale** e ne seguono le sorti: non entrano mai nel catalogo condiviso;
+- edizioni e varianti sono dati bibliografici pubblici per costruzione: in creazione/modifica non devono includere dati personali. Un avviso in UI lo ricorda e la pipeline di analisi immagini segnala i contenuti personali rilevati (`personal_data_warnings`), escludendoli dai metadati estratti;
+- la condivisione dei record personali della copia sarà una scelta separata e granulare dell'utente, quando verrà implementato lo sharing di librerie e letture;
+- "copie personali" è la locuzione di progetto per l'area privata dell'utente: i nomi tecnici delle entità (`copies`, ecc.) restano invariati.
+
 ## 3. Flusso di inserimento (Copia First)
 
 ```

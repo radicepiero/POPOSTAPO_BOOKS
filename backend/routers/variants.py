@@ -8,6 +8,7 @@ from ..auth import get_current_user_uuid
 from ..database import get_db
 from ..models import Copy, Edition, EditionVariant, EditionVariantImage, Reading
 from ..schemas import EditionVariantCreate, EditionVariantImageCreate, EditionVariantUpdate
+from ..services.confirmation import find_or_create_binding, find_or_create_color, find_or_create_series
 from ..services.enrichment import _variant_to_dict
 from .editions import _edition_ownership
 
@@ -34,6 +35,34 @@ def _validate_kind(kind: str) -> str:
     if kind not in IMAGE_KINDS:
         raise HTTPException(status_code=400, detail="Tipo immagine non valido")
     return kind
+
+
+def _mirror_variant_series_to_edition(variant: EditionVariant, edition: Edition) -> None:
+    """The edition's series mirrors the physical variant's when unset."""
+    if variant.series_id and not edition.series_id:
+        edition.series_id = variant.series_id
+    if variant.series_number and not edition.series_number:
+        edition.series_number = variant.series_number
+
+
+def _resolve_named_entities(payload: dict, edition: Edition, db: Session) -> dict:
+    """Translate name-based fields (series/binding/color) into their *_id columns."""
+    if "series" in payload:
+        name = payload.pop("series")
+        if name and name.strip():
+            series = find_or_create_series(name, edition.publisher_id, "manual", db)
+            payload["series_id"] = series.id if series else None
+        else:
+            payload["series_id"] = None
+    if "binding" in payload:
+        name = payload.pop("binding")
+        binding = find_or_create_binding(name, db) if name and name.strip() else None
+        payload["binding_id"] = binding.id if binding else None
+    if "color" in payload:
+        name = payload.pop("color")
+        color = find_or_create_color(name, db) if name and name.strip() else None
+        payload["color_id"] = color.id if color else None
+    return payload
 
 
 @router.get("/editions/{edition_id}/variants")
@@ -66,7 +95,7 @@ def create_edition_variant(
     if not _edition_ownership(db, edition_id, owner_uuid)["can_edit"]:
         raise HTTPException(status_code=403, detail="Non hai i permessi per modificare questa edizione")
 
-    payload = data.model_dump(exclude_unset=True)
+    payload = _resolve_named_entities(data.model_dump(exclude_unset=True), edition, db)
     variant = EditionVariant(
         edition_id=edition_id,
         label=payload.pop("label", None) or "Nuova variante",
@@ -78,6 +107,7 @@ def create_edition_variant(
     if variant.is_default:
         db.query(EditionVariant).filter_by(edition_id=edition_id, is_default=True).update({"is_default": False}, synchronize_session=False)
     db.add(variant)
+    _mirror_variant_series_to_edition(variant, edition)
     db.commit()
     db.refresh(variant)
     return _variant_to_dict(variant, db)
@@ -101,7 +131,8 @@ def update_variant(
 ):
     variant = _get_variant_or_404(variant_id, db)
     _check_variant_edit_permission(variant, db, owner_uuid)
-    payload = data.model_dump(exclude_unset=True)
+    edition = db.query(Edition).filter_by(id=variant.edition_id).first()
+    payload = _resolve_named_entities(data.model_dump(exclude_unset=True), edition, db)
 
     if payload.get("is_default") is True:
         db.query(EditionVariant).filter(
@@ -114,6 +145,8 @@ def update_variant(
 
     for field, value in payload.items():
         setattr(variant, field, value)
+    if edition:
+        _mirror_variant_series_to_edition(variant, edition)
     db.commit()
     db.refresh(variant)
     return _variant_to_dict(variant, db)

@@ -7,3 +7,4 @@ backend/.env
 __pycache__/
 *.py[cod]
 backend/uploads/
+vite.config.ts.timestamp-*.mjs

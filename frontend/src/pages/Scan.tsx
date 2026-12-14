@@ -1,10 +1,10 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import client from '../api/client'
 import BarcodeScanner from '../components/BarcodeScanner'
+import EditionCard from '../components/EditionCard'
 import EditionImagesEditor, { EditionImageFiles, emptyFiles } from '../components/EditionImagesEditor'
-import EntityBadge from '../components/EntityBadge'
-import ImageLightbox from '../components/ImageLightbox'
+import ProposalFields, { EditionFieldValues, VariantFieldValues, WorkFieldValues, emptyEditionFields, emptyVariantFields, emptyWorkFields } from '../components/ProposalFields'
 import SpeechInput from '../components/SpeechInput'
 import {
   Candidate,
@@ -12,8 +12,10 @@ import {
   mapOpenLibrarySearchResponse,
   mapOpenAIVisionResponse,
 } from '../services/bibliographicMappers'
+import { FieldOrigins, familyForSource, originsFromValues } from '../services/provenance'
+import { mergeVisionIntoProposal, visionMergeMessage } from '../services/visionMerge'
 import { Icon } from '../utils/icons'
-import { buttonLabels, formLabels, scanLabels, sourceLabels } from '../utils/labels'
+import { formLabels, scanLabels, sourceLabels } from '../utils/labels'
 
 function isbn10To13(isbn10: string): string | undefined {
   const clean = isbn10.replace(/[-\s]/g, '').toUpperCase()
@@ -90,12 +92,6 @@ interface VariantInfo {
 
 interface EditionGroup {
   key: string
-  title: string
-  subtitle?: string
-  authors: string[]
-  publisher?: string
-  isbn?: string
-  language?: string
   variants: VariantInfo[]
 }
 
@@ -105,6 +101,7 @@ function expandCandidateVariants(candidate: Candidate): Candidate[] {
     ...candidate,
     variants: undefined,
     default_variant_id: variant.id,
+    variant_label: variant.label || undefined,
     year: variant.printing_year ?? candidate.year,
     pages: variant.pages ?? candidate.pages,
     physical_format: variant.binding ?? candidate.physical_format,
@@ -122,7 +119,7 @@ function expandCandidateVariants(candidate: Candidate): Candidate[] {
   }))
 }
 
-function groupCandidates(candidates: Candidate[]): EditionGroup[] {
+function groupCandidates(candidates: Candidate[], isbnQuery?: string): EditionGroup[] {
   const groups = new Map<string, EditionGroup>()
   const order: string[] = []
   for (const candidate of candidates) {
@@ -130,53 +127,86 @@ function groupCandidates(candidates: Candidate[]): EditionGroup[] {
       const key = editionKey(variantCandidate)
       if (!groups.has(key)) {
         order.push(key)
-        groups.set(key, {
-          key,
-          title: variantCandidate.title || 'Titolo sconosciuto',
-          subtitle: variantCandidate.subtitle,
-          authors: variantCandidate.authors || [],
-          publisher: variantCandidate.publisher || variantCandidate.publishers?.[0],
-          isbn: variantCandidate.isbn13 || variantCandidate.isbn || variantCandidate.isbn10,
-          language: variantCandidate.language,
-          variants: [],
-        })
+        groups.set(key, { key, variants: [] })
       }
-      const group = groups.get(key)!
-      group.variants.push({ candidate: variantCandidate, distinctiveness: variantDistinctiveness(variantCandidate) })
+      groups.get(key)!.variants.push({ candidate: variantCandidate, distinctiveness: variantDistinctiveness(variantCandidate) })
     }
   }
-  return order
-    .map((key) => groups.get(key)!)
-    .map((group) => ({
-      ...group,
-      variants: [...group.variants].sort((a, b) => a.distinctiveness - b.distinctiveness),
-    }))
+  return order.map((key) => groups.get(key)!).map((group) => ({
+    ...group,
+    variants: [...group.variants].sort(
+      (a, b) => candidateScore(b.candidate, isbnQuery) - candidateScore(a.candidate, isbnQuery) || b.distinctiveness - a.distinctiveness,
+    ),
+  }))
 }
 
-function isValidIsbn13(value: string) {
-  if (!/^97[89]\d{10}$/.test(value)) return false
-  const sum = value.slice(0, 12).split('').reduce((total, digit, index) => total + Number(digit) * (index % 2 === 0 ? 1 : 3), 0)
-  return (10 - (sum % 10)) % 10 === Number(value[12])
+function datasetOptionLabel(candidate: Candidate): string {
+  const source = sourceLabels[candidate.source] || candidate.source
+  return candidate.variant_label ? `${source} · ${candidate.variant_label}` : source
 }
 
-function isValidIsbn10(value: string) {
-  if (!/^\d{9}[\dX]$/.test(value)) return false
-  const sum = value.split('').reduce((total, character, index) => {
-    const digit = character === 'X' ? 10 : Number(character)
-    return total + digit * (10 - index)
-  }, 0)
-  return sum % 11 === 0
+function EditionResultCard({ group, onSelect }: { group: EditionGroup; onSelect: (candidate: Candidate) => void }) {
+  const [selectedIndex, setSelectedIndex] = useState(0)
+  const current = group.variants[Math.min(selectedIndex, group.variants.length - 1)]?.candidate
+  if (!current) return null
+  const labels = group.variants.map((variant) => datasetOptionLabel(variant.candidate))
+  const labelCounts = new Map<string, number>()
+  for (const label of labels) labelCounts.set(label, (labelCounts.get(label) || 0) + 1)
+  const displayLabels = labels.map((label, index) =>
+    labelCounts.get(label)! > 1 && group.variants[index].candidate.year
+      ? `${label} · ${group.variants[index].candidate.year}`
+      : label,
+  )
+  return (
+    <EditionCard
+      candidate={current}
+      variant="compact"
+      onSelect={() => onSelect(current)}
+      footer={group.variants.length > 1 ? (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
+          {group.variants.map((variant, index) => (
+            <button
+              key={`${variant.candidate.source}-${variant.candidate.external_id || variant.candidate.isbn13 || variant.candidate.isbn || variant.candidate.default_variant_id || index}`}
+              type="button"
+              onClick={(event) => { event.stopPropagation(); setSelectedIndex(index) }}
+              style={{
+                padding: '0.25rem 0.55rem',
+                fontSize: '0.8rem',
+                borderRadius: '999px',
+                border: '1px solid #1769aa',
+                background: index === selectedIndex ? '#1769aa' : '#fff',
+                color: index === selectedIndex ? '#fff' : '#1769aa',
+                cursor: 'pointer',
+                width: 'auto',
+              }}
+            >
+              {displayLabels[index]}
+            </button>
+          ))}
+        </div>
+      ) : undefined}
+    />
+  )
+}
+
+// Shape check only: real books ship with invalid check digits too (e.g.
+// Adelphi 978-88-459-3564-6), so a failed checksum must not block the search.
+function isIsbnShaped(value: string) {
+  return /^97[89]\d{10}$/.test(value) || /^\d{9}[\dX]$/.test(value)
 }
 
 interface EditForm {
   candidate: Candidate
-  title: string
-  subtitle: string
-  authors: string
-  publisher: string
-  year: string
-  isbn: string
-  pages: string
+  edition: EditionFieldValues
+  work: WorkFieldValues
+  variant: VariantFieldValues
+  origins: FieldOrigins
+}
+
+function parseLeadingNumber(value?: string | number): string {
+  if (value === undefined || value === null) return ''
+  const match = String(value).match(/\d+/)
+  return match ? match[0] : ''
 }
 
 function Scan() {
@@ -187,6 +217,7 @@ function Scan() {
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [showCamera, setShowCamera] = useState(false)
   const [imageFiles, setImageFiles] = useState<EditionImageFiles>(emptyFiles)
+  const analyzedFilesRef = useRef<Set<File>>(new Set())
   const [scanning, setScanning] = useState(false)
   const [searching, setSearching] = useState(false)
   const [pendingSources, setPendingSources] = useState<Set<string>>(new Set())
@@ -194,22 +225,21 @@ function Scan() {
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [editing, setEditing] = useState<EditForm | null>(null)
+  const [analyzingMerge, setAnalyzingMerge] = useState(false)
   const [showConfirmationImages, setShowConfirmationImages] = useState(false)
   const [searchCompleted, setSearchCompleted] = useState(false)
-  const [failedSources, setFailedSources] = useState<Set<string>>(new Set())
-  const [lightbox, setLightbox] = useState<{ open: boolean; src: string; alt: string }>({ open: false, src: '', alt: '' })
-  const openLightbox = (src: string, alt: string) => setLightbox({ open: true, src, alt })
-  const closeLightbox = () => setLightbox({ open: false, src: '', alt: '' })
+  const [failedSources, setFailedSources] = useState<Map<string, string>>(new Map())
   const navigate = useNavigate()
   const abortControllerRef = useRef<AbortController | null>(null)
 
   const clearSearch = () => {
     setResults([])
     setPendingSources(new Set())
-    setFailedSources(new Set())
+    setFailedSources(new Map())
     setSearchCompleted(false)
     setError(null)
     setNotice(null)
+    autoAdvancedRef.current = false
     if (abortControllerRef.current) {
       abortControllerRef.current.abort()
       abortControllerRef.current = null
@@ -247,9 +277,39 @@ function Scan() {
     })
   }
 
+  const autoAdvancedRef = useRef(false)
+
+  const openAdvancedSearch = () => {
+    const q = query.trim()
+    if (q) {
+      const clean = q.replace(/[\s-]/g, '').toUpperCase()
+      if (looksLikeIsbn(clean)) setIsbn((current) => current || clean)
+      else setTitle((current) => current || q)
+    }
+    setShowAdvanced(true)
+  }
+
+  // A search that found nothing opens the bibliographic form once, so the
+  // user can retry by title/author without clearing the ISBN box first.
+  useEffect(() => {
+    if (
+      searchCompleted &&
+      results.length === 0 &&
+      !searching &&
+      !showAdvanced &&
+      !editing &&
+      !showCamera &&
+      !autoAdvancedRef.current
+    ) {
+      autoAdvancedRef.current = true
+      openAdvancedSearch()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchCompleted, results.length, searching, showAdvanced, editing, showCamera])
+
   const looksLikeIsbn = (value: string): boolean => {
     const clean = value.replace(/[\s-]/g, '').toUpperCase()
-    return isValidIsbn13(clean) || isValidIsbn10(clean)
+    return isIsbnShaped(clean)
   }
 
   /** Check if a candidate matches the advanced search criteria */
@@ -307,8 +367,9 @@ function Scan() {
       })
       if (err) {
         setFailedSources((prev) => {
-          const next = new Set(prev)
-          next.add(source)
+          const next = new Map(prev)
+          const detail = err?.response?.data?.detail
+          next.set(source, typeof detail === 'string' ? detail : err?.message || 'errore di rete')
           return next
         })
       }
@@ -442,6 +503,9 @@ function Scan() {
     setNotice(null)
     let launchedTextSearch = false
     try {
+      analyzedFilesRef.current = new Set(
+        [imageFiles.front, imageFiles.back, imageFiles.spine, ...imageFiles.copyright].filter((file): file is File => Boolean(file)),
+      )
       const form = new FormData()
       form.append('image', imageFiles.front)
       if (imageFiles.back) form.append('back_image', imageFiles.back)
@@ -503,11 +567,11 @@ function Scan() {
     } else {
       setQuery(scannedCode)
     }
-    if (!isValidIsbn13(scannedCode) && !isValidIsbn10(scannedCode)) {
+    if (!isIsbnShaped(scannedCode)) {
       setNotice(`Codice acquisito: ${scannedCode}. Non è stato riconosciuto come ISBN; puoi verificarlo o avviare manualmente la ricerca.`)
       return
     }
-    setNotice('ISBN valido acquisito. Avvio della ricerca bibliografica...')
+    setNotice('ISBN acquisito. Avvio della ricerca bibliografica...')
     runTextSearch({ isbn: scannedCode })
   }
 
@@ -523,24 +587,168 @@ function Scan() {
     }
     setShowCamera(false)
     setShowConfirmationImages(false)
-    setEditing({
-      candidate,
+    const edition: EditionFieldValues = {
+      ...emptyEditionFields,
       title: candidate.title || '',
       subtitle: candidate.subtitle || '',
       authors: candidate.authors?.join(', ') || '',
       publisher: candidate.publisher || '',
       year: candidate.year ? String(candidate.year) : '',
+      language: candidate.language || '',
       isbn: candidate.isbn || '',
+    }
+    const variant: VariantFieldValues = {
+      ...emptyVariantFields,
+      series: candidate.series?.[0] || '',
+      seriesNumber: candidate.series_number ? String(candidate.series_number) : '',
       pages: candidate.pages ? String(candidate.pages) : '',
-    })
+      binding: candidate.physical_format || '',
+      heightMm: parseLeadingNumber(candidate.dimensions?.height),
+      widthMm: parseLeadingNumber(candidate.dimensions?.width),
+      thicknessMm: parseLeadingNumber(candidate.dimensions?.thickness),
+      weightG: parseLeadingNumber(candidate.weight),
+      color: candidate.color || '',
+      formatNote: candidate.format_note || '',
+      printingYear: candidate.printing_year ? String(candidate.printing_year) : '',
+      printingNumber: candidate.printing_number || '',
+    }
+    const work: WorkFieldValues = {
+      ...emptyWorkFields,
+      originalTitle: candidate.work?.original_title || '',
+      originalSubtitle: candidate.work?.original_subtitle || '',
+      originalYear: candidate.work?.date?.year ? String(candidate.work.date.year) : '',
+      originalEra: String(candidate.work?.date?.era ?? 1),
+      originalLanguage: candidate.work?.language || '',
+    }
+    const origin = familyForSource(candidate.source)
+    const origins: FieldOrigins = {
+      ...originsFromValues(origin, edition),
+      ...Object.fromEntries(
+        Object.entries(originsFromValues(origin, work)).map(([key, value]) => [`work.${key}`, value]),
+      ),
+      ...Object.fromEntries(
+        Object.entries(originsFromValues(origin, variant)).map(([key, value]) => [`variant.${key}`, value]),
+      ),
+    }
+    if (candidate.contributors?.length) origins.contributors = origin
+    delete origins.era
+    delete origins['work.originalEra']
+    setEditing({ candidate, edition, work, variant, origins })
+  }
+
+  const setEditionField = (field: keyof EditionFieldValues, value: string) => {
+    setEditing((current) => current && ({
+      ...current,
+      edition: { ...current.edition, [field]: value },
+      origins: { ...current.origins, [field]: { family: 'user' } },
+    }))
+  }
+
+  const setVariantField = (field: keyof VariantFieldValues, value: string) => {
+    setEditing((current) => current && ({
+      ...current,
+      variant: { ...current.variant, [field]: value },
+      origins: { ...current.origins, [`variant.${field}`]: { family: 'user' } },
+    }))
+  }
+
+  const setWorkField = (field: keyof WorkFieldValues, value: string) => {
+    setEditing((current) => current && ({
+      ...current,
+      work: { ...current.work, [field]: value },
+      origins: { ...current.origins, [`work.${field}`]: { family: 'user' } },
+    }))
+  }
+
+  // Analyze the photos attached in the confirmation form and merge the
+  // extracted data into the current proposal (photos win on physical fields).
+  const analyzeAndIntegrate = async () => {
+    if (!editing) return
+    const files = [imageFiles.front, imageFiles.back, imageFiles.spine, ...imageFiles.copyright]
+      .filter((file): file is File => Boolean(file))
+    if (!files.length) return
+    setAnalyzingMerge(true)
+    setError(null)
+    try {
+      const form = new FormData()
+      if (imageFiles.front) form.append('image', imageFiles.front)
+      if (imageFiles.back) form.append('back_image', imageFiles.back)
+      imageFiles.copyright.forEach((file) => form.append('copyright_pages', file))
+      if (imageFiles.spine) form.append('spine_image', imageFiles.spine)
+      // When the user didn't attach a front photo, the candidate's catalog
+      // cover still gives the model the front-cover context.
+      if (!imageFiles.front && editing.candidate.covers?.[0]) {
+        form.append('cover_urls', editing.candidate.covers[0])
+      }
+      const { data } = await client.post('/editions/search/cover', form)
+      const vision = mapOpenAIVisionResponse(data)
+      files.forEach((file) => analyzedFilesRef.current.add(file))
+
+      const merged = mergeVisionIntoProposal(vision, {
+        edition: editing.edition,
+        work: editing.work,
+        variant: editing.variant,
+        origins: editing.origins,
+      })
+
+      // The analyzed photos are already persisted server-side: carry their
+      // role→URL map on the candidate so confirmation saves them once.
+      const images = { ...(editing.candidate.images as Record<string, string> | undefined), ...(vision.images as Record<string, string> | undefined) }
+      const covers = [...(editing.candidate.covers || [])]
+      for (const url of vision.covers || []) {
+        if (!covers.includes(url)) covers.push(url)
+      }
+      const contributorKeys = new Set((editing.candidate.contributors || []).map((c) => `${c.name}|${c.role || ''}`))
+      const contributors = [...(editing.candidate.contributors || [])]
+      for (const contributor of vision.contributors || []) {
+        const key = `${contributor.name}|${contributor.role || ''}`
+        if (!contributorKeys.has(key)) {
+          contributorKeys.add(key)
+          contributors.push(contributor)
+        }
+      }
+
+      const warningKeys = new Set(
+        (editing.candidate.personal_data_warnings || []).map((w) => `${w.image_role}|${w.kind}|${w.description}`),
+      )
+      const personal_data_warnings = [...(editing.candidate.personal_data_warnings || [])]
+      for (const w of vision.personal_data_warnings || []) {
+        const key = `${w.image_role}|${w.kind}|${w.description}`
+        if (!warningKeys.has(key)) {
+          warningKeys.add(key)
+          personal_data_warnings.push(w)
+        }
+      }
+
+      setEditing({
+        ...editing,
+        candidate: { ...editing.candidate, images, covers, contributors, personal_data_warnings },
+        edition: merged.edition,
+        work: merged.work,
+        variant: merged.variant,
+        origins: merged.origins,
+      })
+      setNotice(visionMergeMessage(merged))
+    } catch (err: any) {
+      const msg = err.response?.data?.detail || err.message || 'Errore analisi immagini'
+      setError(typeof msg === 'string' ? msg : JSON.stringify(msg))
+    } finally {
+      setAnalyzingMerge(false)
+    }
   }
 
   const uploadConfirmedImages = async (editionId: number) => {
     const { data } = await client.get(`/editions/${editionId}/variants`)
-    const variants = Array.isArray(data) ? data : []
+    const variants = Array.isArray(data) ? data : data.items || []
     const variant = variants.find((item: any) => item.is_default) || variants[0]
     if (!variant) return
+    const visionCandidate = editing?.candidate.source === 'openai_vision'
+    const persistedImageUrls = new Set(
+      Object.values(editing?.candidate.images || {}).filter((value): value is string => typeof value === 'string'),
+    )
     const upload = async (file: File, kind: string, position = 0) => {
+      // Files sent to analysis are already persisted via the candidate's image URLs
+      if (analyzedFilesRef.current.has(file) && (visionCandidate || persistedImageUrls.size > 0)) return
       const form = new FormData()
       form.append('image', file)
       form.append('kind', kind)
@@ -559,16 +767,44 @@ function Scan() {
     setSearching(true)
     setError(null)
     try {
-      const { raw, images, variants, ...base } = editing.candidate
+      const { raw, variants, ...base } = editing.candidate
+      const toInt = (value: string) => (value.trim() ? parseInt(value, 10) : undefined)
       const confirmData = {
         ...base,
-        title: editing.title || undefined,
-        subtitle: editing.subtitle || undefined,
-        authors: editing.authors.split(',').map((a) => a.trim()).filter(Boolean),
-        publisher: editing.publisher || undefined,
-        year: editing.year ? parseInt(editing.year, 10) : undefined,
-        isbn: editing.isbn || undefined,
-        pages: editing.pages ? parseInt(editing.pages, 10) : undefined,
+        title: editing.edition.title || undefined,
+        subtitle: editing.edition.subtitle || undefined,
+        authors: editing.edition.authors.split(',').map((a) => a.trim()).filter(Boolean),
+        publisher: editing.edition.publisher || undefined,
+        year: toInt(editing.edition.year),
+        publishing_era: toInt(editing.edition.era),
+        language: editing.edition.language || undefined,
+        series: editing.variant.series ? [editing.variant.series] : undefined,
+        series_number: toInt(editing.variant.seriesNumber),
+        isbn: editing.edition.isbn || undefined,
+        pages: toInt(editing.variant.pages),
+        variant: {
+          label: editing.variant.label || undefined,
+          printing_year: toInt(editing.variant.printingYear),
+          printing_number: editing.variant.printingNumber || undefined,
+          series: editing.variant.series || undefined,
+          series_number: toInt(editing.variant.seriesNumber),
+          pages: toInt(editing.variant.pages),
+          binding: editing.variant.binding || undefined,
+          height_mm: toInt(editing.variant.heightMm),
+          width_mm: toInt(editing.variant.widthMm),
+          thickness_mm: toInt(editing.variant.thicknessMm),
+          weight_g: toInt(editing.variant.weightG),
+          color: editing.variant.color || undefined,
+          format_note: editing.variant.formatNote || undefined,
+          notes: editing.variant.notes || undefined,
+        },
+        work: {
+          original_title: editing.work.originalTitle || undefined,
+          original_subtitle: editing.work.originalSubtitle || undefined,
+          publication_year: toInt(editing.work.originalYear),
+          publishing_era: toInt(editing.work.originalEra),
+          original_language: editing.work.originalLanguage || undefined,
+        },
       }
       const resp = await client.post('/editions/confirm-candidate', confirmData)
       await uploadConfirmedImages(resp.data.edition_id)
@@ -588,7 +824,7 @@ function Scan() {
     return looksLikeIsbn(clean) ? canonicalIsbn(clean) : undefined
   })()
   const sortedResults = [...results].sort((a, b) => candidateScore(b, isbnQuery) - candidateScore(a, isbnQuery))
-  const groups = groupCandidates(sortedResults)
+  const groups = groupCandidates(sortedResults, isbnQuery)
 
   return (
     <div>
@@ -604,6 +840,13 @@ function Scan() {
               <button type="button" onClick={() => setShowCamera(true)} aria-label={scanLabels.imageSearch} title={scanLabels.imageSearch} style={{ padding: '0.65rem 0.8rem' }}><Icon name="camera" size={18} /></button>
               <button type="submit" disabled={searching} aria-label={scanLabels.search} title={scanLabels.search} style={{ padding: '0.65rem 0.9rem' }}>{searching ? '...' : <Icon name="search" size={18} />}</button>
             </div>
+            <button
+              type="button"
+              onClick={openAdvancedSearch}
+              style={{ marginTop: '0.6rem', padding: 0, background: 'transparent', color: '#1769aa', textDecoration: 'underline', border: 'none' }}
+            >
+              Cerca per titolo o autore
+            </button>
           </>
         )}
 
@@ -624,7 +867,7 @@ function Scan() {
                 <SpeechInput onTranscript={(text) => setAuthor((current) => current ? `${current} ${text}` : text)} />
               </div>
             </label>
-            <button type="submit" disabled={searching} aria-label={scanLabels.search} title={scanLabels.search} style={{ width: '100%', display: 'inline-flex', justifyContent: 'center' }}>{searching ? 'Ricerca in corso...' : <Icon name="search" size={18} />}</button>
+            <button type="submit" disabled={searching} aria-label={scanLabels.search} title={scanLabels.search} style={{ width: '100%', marginTop: '1rem', display: 'inline-flex', justifyContent: 'center' }}>{searching ? 'Ricerca in corso...' : <Icon name="search" size={18} />}</button>
             <button type="button" onClick={() => setShowCamera(true)} style={{ display: 'block', marginTop: '0.75rem', padding: 0, background: 'transparent', color: '#1769aa', textDecoration: 'underline' }}>{scanLabels.imageSearch}</button>
           </div>
         )}
@@ -641,7 +884,7 @@ function Scan() {
           </div>
         )}
 
-        {notice && <div style={{ background: '#e8f4fd', color: '#174a6e', padding: '0.75rem', borderRadius: '0.5rem', marginTop: '1rem' }}>{notice}</div>}
+        {!editing && notice && <div style={{ background: '#e8f4fd', color: '#174a6e', padding: '0.75rem', borderRadius: '0.5rem', marginTop: '1rem' }}>{notice}</div>}
         {error && <div className="error">{error}</div>}
       </form>
 
@@ -661,7 +904,7 @@ function Scan() {
           <p style={{ color: '#666' }}>Nessun risultato trovato.</p>
           {failedSources.size > 0 && (
             <p style={{ color: '#b00020', fontSize: '0.85rem' }}>
-              Alcune fonti non hanno risposto: {[...failedSources].map((s) => sourceLabels[s] || s).join(', ')}. Riprova.
+              Alcune fonti non hanno risposto: {[...failedSources].map(([s, msg]) => `${sourceLabels[s] || s} (${msg})`).join(' — ')}
             </p>
           )}
         </div>
@@ -678,34 +921,26 @@ function Scan() {
                 style={{ maxWidth: '100px', maxHeight: '150px', objectFit: 'contain', marginBottom: '0.75rem' }}
               />
             )}
-            <label>
-              Titolo
-              <input value={editing.title} onChange={(e) => setEditing({ ...editing, title: e.target.value })} />
-            </label>
-            <label>
-              Sottotitolo
-              <input value={editing.subtitle} onChange={(e) => setEditing({ ...editing, subtitle: e.target.value })} />
-            </label>
-            <label>
-              Autori (separati da virgola)
-              <input value={editing.authors} onChange={(e) => setEditing({ ...editing, authors: e.target.value })} />
-            </label>
-            <label>
-              Editore
-              <input value={editing.publisher} onChange={(e) => setEditing({ ...editing, publisher: e.target.value })} />
-            </label>
-            <label>
-              Anno di pubblicazione
-              <input type="number" value={editing.year} onChange={(e) => setEditing({ ...editing, year: e.target.value })} />
-            </label>
-            <label>
-              ISBN
-              <input value={editing.isbn} onChange={(e) => setEditing({ ...editing, isbn: e.target.value })} />
-            </label>
-            <label>
-              Pagine
-              <input type="number" value={editing.pages} onChange={(e) => setEditing({ ...editing, pages: e.target.value })} />
-            </label>
+            <ProposalFields
+              edition={editing.edition}
+              onEditionChange={setEditionField}
+              origins={editing.origins}
+              editionRequired
+              variant={editing.variant}
+              onVariantChange={setVariantField}
+              work={editing.work}
+              onWorkChange={setWorkField}
+              contributors={editing.candidate.contributors}
+              onContributorRemove={(removed) => setEditing((current) => current && ({
+                ...current,
+                candidate: {
+                  ...current.candidate,
+                  contributors: (current.candidate.contributors || []).filter(
+                    (c) => `${c.name.toLowerCase()}|${(c.role || '').toLowerCase()}` !== `${removed.name.toLowerCase()}|${(removed.role || '').toLowerCase()}`,
+                  ),
+                },
+              }))}
+            />
             <button
               type="button"
               onClick={() => setShowConfirmationImages((current) => !current)}
@@ -713,7 +948,37 @@ function Scan() {
             >
               {showConfirmationImages ? 'Nascondi immagini' : 'Immagini'}
             </button>
-            {showConfirmationImages && <EditionImagesEditor initialFiles={imageFiles} onChange={setImageFiles} />}
+            {showConfirmationImages && (
+              <>
+                <EditionImagesEditor initialFiles={imageFiles} onChange={setImageFiles} />
+                <button
+                  type="button"
+                  onClick={analyzeAndIntegrate}
+                  disabled={analyzingMerge || !(imageFiles.front || imageFiles.back || imageFiles.spine || imageFiles.copyright.length)}
+                  title="Legge le foto allegate e integra i dati della proposta"
+                  style={{ width: '100%', marginTop: '0.5rem', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '0.3rem' }}
+                >
+                  <Icon name="srcImage" size={16} /> {analyzingMerge ? 'Analisi in corso…' : 'Analizza e integra'}
+                </button>
+              </>
+            )}
+            {(editing.candidate.personal_data_warnings || []).length > 0 && (
+              <div style={{ background: '#fef3c7', color: '#92400e', padding: '0.75rem', borderRadius: '0.5rem', marginTop: '0.75rem', fontSize: '0.9rem' }}>
+                <strong>Possibili dati personali nelle foto:</strong>
+                <ul style={{ margin: '0.4rem 0 0', paddingLeft: '1.2rem' }}>
+                  {(editing.candidate.personal_data_warnings || []).map((w, i) => (
+                    <li key={i}>
+                      {w.image_role ? <em>{w.image_role}: </em> : null}
+                      {w.description || w.kind || 'contenuto personale rilevato'}
+                    </li>
+                  ))}
+                </ul>
+                <div style={{ marginTop: '0.4rem' }}>
+                  Il testo personale e' stato escluso dai dati bibliografici, ma la foto lo contiene comunque: valuta se rifarla o ritagliarla prima di salvare.
+                </div>
+              </div>
+            )}
+            {notice && <div style={{ background: '#e8f4fd', color: '#174a6e', padding: '0.75rem', borderRadius: '0.5rem', marginTop: '0.75rem', fontSize: '0.9rem' }}>{notice}</div>}
             {editing.candidate.source && (
               <p style={{ fontSize: '0.8rem', color: '#888', marginTop: '0.5rem' }}>
                 Fonte: {sourceLabels[editing.candidate.source] || editing.candidate.source}
@@ -721,7 +986,7 @@ function Scan() {
             )}
             {error && <div className="error">{error}</div>}
             <div style={{ marginTop: '1rem', display: 'flex', gap: '0.75rem' }}>
-              <button onClick={handleConfirmEditing} disabled={searching || !editing.title.trim()} aria-label="Salva edizione" title="Salva edizione" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '0.3rem' }}>
+              <button onClick={handleConfirmEditing} disabled={searching || !editing.edition.title.trim()} aria-label="Salva edizione" title="Salva edizione" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '0.3rem' }}>
                 <Icon name="save" size={16} />{searching ? 'Salvataggio...' : ''}
               </button>
               <button type="button" onClick={() => setEditing(null)} style={{ background: '#ccc', color: '#333' }}>
@@ -736,78 +1001,11 @@ function Scan() {
         <div style={{ marginTop: '1rem' }}>
           <h3>{scanLabels.results}</h3>
           {groups.map((group) => (
-            <div key={group.key} className="card" style={{ marginBottom: '1rem', padding: '1rem' }}>
-              <div style={{ marginBottom: '0.75rem', borderBottom: '1px solid #eee', paddingBottom: '0.5rem' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.25rem' }}>
-                  <EntityBadge type="edition" size="1.25rem" />
-                  <strong style={{ fontSize: '1.1rem' }}>{group.title}</strong>
-                </div>
-                {group.subtitle && <p style={{ margin: '0.25rem 0', color: '#555' }}>{group.subtitle}</p>}
-                <p style={{ margin: '0.25rem 0', color: '#666', fontSize: '0.9rem' }}>
-                  {group.authors.join(', ') || 'Autore sconosciuto'}
-                  {group.publisher && ` · ${group.publisher}`}
-                  {group.isbn && ` · ${group.isbn}`}
-                  {group.language && ` · ${group.language}`}
-                </p>
-              </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
-                {group.variants.map(({ candidate }) => (
-                  <div
-                    key={`${candidate.source}-${candidate.external_id || candidate.isbn || candidate.title || ''}-${candidate.year ?? ''}`}
-                    style={{
-                      flex: '1 1 160px',
-                      minWidth: '140px',
-                      maxWidth: '220px',
-                      border: candidate.source === 'openai_vision' ? '2px solid #1769aa' : '1px solid #ddd',
-                      borderRadius: '0.4rem',
-                      padding: '0.5rem',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      background: candidate.source === 'openai_vision' ? '#eef7ff' : '#fff',
-                    }}
-                  >
-                    {candidate.source === 'openai_vision' && (
-                      <strong style={{ display: 'block', color: '#1769aa', fontSize: '0.8rem', marginBottom: '0.35rem' }}>
-                        Proposta POPOSTAPO
-                      </strong>
-                    )}
-                    {candidate.covers?.[0] ? (
-                      <img
-                        src={candidate.covers[0]}
-                        alt="Copertina"
-                        onDoubleClick={() => openLightbox(candidate.covers![0], candidate.title || 'Copertina')}
-                        style={{ width: '100%', height: '140px', objectFit: 'contain', borderRadius: '0.3rem', marginBottom: '0.5rem', cursor: 'pointer' }}
-                      />
-                    ) : (
-                      <div style={{ width: '100%', height: '140px', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#f5f5f5', color: '#888', borderRadius: '0.3rem', marginBottom: '0.5rem' }}>
-                        {scanLabels.noCover}
-                      </div>
-                    )}
-                    <div style={{ flex: 1, fontSize: '0.85rem', color: '#555' }}>
-                      {candidate.year && <p style={{ margin: '0.15rem 0' }}><strong>Anno:</strong> {candidate.year}</p>}
-                      {candidate.pages && <p style={{ margin: '0.15rem 0' }}><strong>Pagine:</strong> {candidate.pages}</p>}
-                      {candidate.physical_format && <p style={{ margin: '0.15rem 0' }}><strong>Formato:</strong> {candidate.physical_format}</p>}
-                      {candidate.series?.length ? <p style={{ margin: '0.15rem 0' }}><strong>Collana:</strong> {candidate.series.join(', ')}</p> : null}
-                      <p style={{ margin: '0.15rem 0', color: '#888', fontSize: '0.75rem' }}>{sourceLabels[candidate.source] || candidate.source}</p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleCandidateSelect(candidate)}
-                      aria-label={buttonLabels.useThis}
-                      title={buttonLabels.useThis}
-                      style={{ width: '100%', marginTop: '0.5rem', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
-                    >
-                      <Icon name="useThis" size={18} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
+            <EditionResultCard key={group.key} group={group} onSelect={handleCandidateSelect} />
           ))}
         </div>
       )}
 
-      {lightbox.open && <ImageLightbox open={lightbox.open} images={[{ src: lightbox.src, alt: lightbox.alt }]} onClose={closeLightbox} />}
       {scanning && <BarcodeScanner onScan={handleScan} onClose={() => setScanning(false)} />}
     </div>
   )

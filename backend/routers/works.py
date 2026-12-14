@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from ..auth import get_current_user_uuid
 from ..database import get_db
-from ..models import Author, Edition, EditionsWork, Work, WorksAuthor
+from ..models import Author, Edition, EditionsWork, Language, Work, WorksAuthor
 
 router = APIRouter(prefix="/works", tags=["works"])
 
@@ -30,10 +30,15 @@ def get_work(
         .order_by(Edition.publishing_year, Edition.id)
         .all()
     )
+    work_language = (
+        db.query(Language).filter(Language.id == work.original_language_id).first()
+        if work.original_language_id else None
+    )
     return {
         "id": work.id,
         "original_title": work.original_title,
         "original_subtitle": work.original_subtitle,
+        "language": work_language.name if work_language else None,
         "date": {
             "year": work.publishing_year,
             "era": work.publishing_era,

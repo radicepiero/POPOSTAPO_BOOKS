@@ -64,6 +64,31 @@ class EditionSearchResponse(BaseModel):
     status: str
 
 
+class VariantConfirm(BaseModel):
+    label: Optional[str] = None
+    printing_year: Optional[int] = None
+    printing_number: Optional[str] = None
+    series: Optional[str] = None
+    series_number: Optional[int] = None
+    pages: Optional[int] = None
+    binding: Optional[str] = None
+    height_mm: Optional[int] = None
+    width_mm: Optional[int] = None
+    thickness_mm: Optional[int] = None
+    weight_g: Optional[int] = None
+    color: Optional[str] = None
+    format_note: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class WorkConfirm(BaseModel):
+    original_title: Optional[str] = None
+    original_subtitle: Optional[str] = None
+    publication_year: Optional[int] = None
+    publishing_era: Optional[int] = None
+    original_language: Optional[str] = None
+
+
 class CandidateConfirm(BaseModel):
     source: str
     record_type: Optional[str] = None
@@ -100,6 +125,8 @@ class CandidateConfirm(BaseModel):
     language: Optional[str] = None
 
     series: Optional[list[str]] = None
+    series_number: Optional[int] = None
+    publishing_era: Optional[int] = None
     covers: Optional[list[str]] = None
     images: Optional[dict[str, str]] = None
     thumbnail: Optional[str] = None
@@ -113,6 +140,10 @@ class CandidateConfirm(BaseModel):
 
     dimensions: Optional[dict[str, str]] = None
     weight: Optional[str] = None
+
+    variant: Optional[VariantConfirm] = None
+    work: Optional[WorkConfirm] = None
+    force_new: Optional[bool] = None
 
 
 class EditionConfirmResponse(BaseModel):
@@ -135,11 +166,18 @@ class EditionUpdate(BaseModel):
     title: Optional[str] = None
     subtitle: Optional[str] = None
     authors: Optional[list[str]] = None
+    contributors: Optional[list[Contributor]] = None
+    contributors_remove: Optional[list[Contributor]] = None
     publisher: Optional[str] = None
     year: Optional[int] = None
+    publishing_era: Optional[int] = None
+    language: Optional[str] = None
+    series: Optional[str] = None
+    series_number: Optional[int] = None
     isbn: Optional[str] = None
     pages: Optional[int] = None
     covers: Optional[list[str]] = None
+    work: Optional[WorkConfirm] = None
 
 
 class EditionVariantCreate(BaseModel):
@@ -147,14 +185,17 @@ class EditionVariantCreate(BaseModel):
     printing_year: Optional[int] = None
     printing_number: Optional[str] = None
     series_id: Optional[int] = None
+    series: Optional[str] = None
     series_number: Optional[int] = None
     pages: Optional[int] = None
     binding_id: Optional[int] = None
+    binding: Optional[str] = None
     height_mm: Optional[int] = None
     width_mm: Optional[int] = None
     thickness_mm: Optional[int] = None
     weight_g: Optional[int] = None
     color_id: Optional[int] = None
+    color: Optional[str] = None
     format_note: Optional[str] = None
     notes: Optional[str] = None
     is_default: bool = False
@@ -237,6 +278,8 @@ class CopyListItem(BaseModel):
     covers: list[str] | None = None
     publisher: str | None = None
     pages: int | None = None
+    isbn: str | None = None
+    edition: dict | None = None
     acquisition_date: date | None = None
     acquisition_type_name: str | None = None
     shelf_name: str | None = None

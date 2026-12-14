@@ -2,6 +2,7 @@ import logging
 import pathlib
 import uuid as uuid_module
 from typing import Optional
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
@@ -51,13 +52,19 @@ from ..schemas import (
 from ..services.confirmation import (
     confirm_edition_from_candidate,
     confirm_edition_from_job,
+    find_or_create_language,
     find_or_create_publisher,
+    find_or_create_series,
+    link_contributors,
+    link_work_from_data,
+    unlink_contributor,
     normalize_isbn_pair,
 )
 from ..services.enrichment import (
     GOOGLE_BOOKS_SEARCH_URL,
     OPENLIBRARY_SEARCH_URL,
     _local_edition_to_dict,
+    _log_source_request,
     lookup_local_editions,
     lookup_local_editions_advanced,
     process_enrichment_job,
@@ -102,15 +109,43 @@ def search_edition_upload(
     return create_job(background_tasks, owner_uuid, isbn, title, author, f"/uploads/{file_path.name}", db)
 
 
+def _cover_url_to_path(url: str) -> tuple[Optional[str], Optional[pathlib.Path]]:
+    """Resolve a cover URL to a local file path for vision analysis.
+    Returns (path, temp_file): temp_file is set when the URL was downloaded and
+    must be deleted by the caller after analysis."""
+    clean = url.strip()
+    if clean.startswith("/uploads/"):
+        path = UPLOAD_DIR / pathlib.PurePosixPath(clean).name
+        return (str(path), None) if path.exists() else (None, None)
+    if not clean.lower().startswith(("http://", "https://")):
+        return None, None
+    try:
+        resp = requests.get(clean, timeout=8)
+        resp.raise_for_status()
+        if not resp.headers.get("content-type", "").startswith("image/") or len(resp.content) > 10 * 1024 * 1024:
+            return None, None
+        suffix = pathlib.PurePosixPath(urlsplit(clean).path).suffix.lower()
+        if suffix not in {".jpg", ".jpeg", ".png", ".webp"}:
+            suffix = ".jpg"
+        temp_path = UPLOAD_DIR / f"tmp_{uuid_module.uuid4().hex}{suffix}"
+        temp_path.write_bytes(resp.content)
+        return str(temp_path), temp_path
+    except requests.RequestException:
+        return None, None
+
+
 @router.post("/search/cover")
 def search_cover(
-    image: UploadFile = File(...),
+    image: Optional[UploadFile] = File(None),
     back_image: Optional[UploadFile] = File(None),
     copyright_pages: Optional[list[UploadFile]] = File(None),
     spine_image: Optional[UploadFile] = File(None),
+    cover_urls: Optional[list[str]] = Form(None),
     owner_uuid: str = Depends(get_current_user_uuid),
 ):
     """Analyze available book images using OpenAI Vision and return extracted metadata."""
+    if not image and not back_image and not spine_image and not copyright_pages and not cover_urls:
+        raise HTTPException(status_code=400, detail="Nessuna immagine fornita")
     uploaded: dict[str, object] = {"front cover": image, "back cover": back_image, "spine": spine_image}
     if copyright_pages:
         for index, cp in enumerate(copyright_pages):
@@ -130,7 +165,21 @@ def search_cover(
         image_paths[role] = str(file_path)
         image_urls[role] = f"/uploads/{file_path.name}"
 
-    result = analyze_cover(image_paths)
+    # Catalog covers (e.g. the API candidate's front) are extra context for the
+    # model only: they are not user photos and are not persisted as variant images.
+    temp_files: list[pathlib.Path] = []
+    for index, url in enumerate(cover_urls or []):
+        path, temp_file = _cover_url_to_path(url)
+        if temp_file:
+            temp_files.append(temp_file)
+        if path:
+            image_paths[f"catalog cover {index + 1}"] = path
+
+    try:
+        result = analyze_cover(image_paths)
+    finally:
+        for temp_file in temp_files:
+            temp_file.unlink(missing_ok=True)
 
     if result.get("error"):
         raise HTTPException(status_code=502, detail=result["error"])
@@ -142,15 +191,22 @@ def search_cover(
         "subtitle": result.get("subtitle"),
         "authors": result.get("authors") or [],
         "contributors": result.get("contributors") or [],
-        "original_title": result.get("original_title"),
+        "work": result.get("work"),
         "publisher": result.get("publisher"),
         "year": result.get("year"),
         "isbn": result.get("isbn"),
         "language": result.get("language"),
         "series": result.get("series"),
+        "series_number": result.get("series_number"),
         "pages": result.get("pages"),
+        "binding": result.get("binding"),
+        "color": result.get("color"),
+        "format_note": result.get("format_note"),
+        "printing_number": result.get("printing_number"),
+        "printing_year": result.get("printing_year"),
         "covers": list(image_urls.values()),
         "images": image_urls,
+        "personal_data_warnings": result.get("personal_data_warnings") or [],
     }
 
 
@@ -191,11 +247,9 @@ def search_openlibrary_proxy(
         if author:
             q += f" author:{author}"
     try:
-        resp = requests.get(
-            OPENLIBRARY_SEARCH_URL,
-            params={"q": q, "fields": "key,title,author_name,editions", "limit": 10},
-            timeout=8,
-        )
+        ol_params = {"q": q, "fields": "key,title,author_name,editions", "limit": 10}
+        _log_source_request("open_library", "search_proxy", OPENLIBRARY_SEARCH_URL, ol_params)
+        resp = requests.get(OPENLIBRARY_SEARCH_URL, params=ol_params, timeout=8)
         resp.raise_for_status()
         return resp.json()
     except requests.RequestException as exc:
@@ -220,11 +274,25 @@ def search_google_proxy(
     if settings.google_books_api_key:
         params["key"] = settings.google_books_api_key
     try:
+        _log_source_request("google_books", "search_proxy", GOOGLE_BOOKS_SEARCH_URL, params)
         resp = requests.get(GOOGLE_BOOKS_SEARCH_URL, params=params, timeout=8)
-        resp.raise_for_status()
+        if resp.status_code == 429:
+            raise HTTPException(
+                status_code=502,
+                detail="Quota giornaliera di Google Books esaurita. Imposta una GOOGLE_BOOKS_API_KEY valida o riprova domani.",
+            )
+        try:
+            resp.raise_for_status()
+        except requests.RequestException:
+            upstream_msg = None
+            try:
+                upstream_msg = resp.json().get("error", {}).get("message")
+            except ValueError:
+                pass
+            raise HTTPException(status_code=502, detail=upstream_msg or f"Google Books ha risposto {resp.status_code}")
         return resp.json()
     except requests.RequestException as exc:
-        raise HTTPException(status_code=502, detail=str(exc))
+        raise HTTPException(status_code=502, detail=f"Google Books non raggiungibile: {exc}")
 
 
 @router.post("/confirm-candidate", response_model=EditionConfirmResponse)
@@ -474,6 +542,16 @@ def update_edition(
         edition.publisher_id = publisher.id if publisher else None
     if data.year is not None:
         edition.publishing_year = data.year
+    if data.publishing_era is not None:
+        edition.publishing_era = data.publishing_era
+    if data.language is not None:
+        language = find_or_create_language(data.language, db) if data.language.strip() else None
+        edition.language_id = language.id if language else None
+    if data.series is not None:
+        series = find_or_create_series(data.series, edition.publisher_id, "manual", db) if data.series.strip() else None
+        edition.series_id = series.id if series else None
+    if data.series_number is not None:
+        edition.series_number = data.series_number
     if data.isbn is not None:
         isbn13, isbn10 = normalize_isbn_pair(data.isbn)
         edition.isbn13 = isbn13
@@ -482,6 +560,25 @@ def update_edition(
         edition.pages = data.pages
     if data.covers is not None:
         edition.covers = [cover.strip() for cover in data.covers if cover.strip()] or None
+    if data.work is not None:
+        # Replace the edition's work link: an empty original title unlinks it,
+        # otherwise find-or-create the described work and link it.
+        for link in db.query(EditionsWork).filter_by(edition_id=edition.id).all():
+            db.delete(link)
+        if data.work.original_title and data.work.original_title.strip():
+            link_work_from_data(
+                edition,
+                data.work.model_dump(exclude_none=True),
+                data.authors or edition.authors or [],
+                "manual",
+                db,
+            )
+    if data.contributors:
+        # Additive: link_contributors deduplicates on (edition, author, role).
+        link_contributors(edition.id, [c.model_dump() for c in data.contributors], "manual", db)
+    if data.contributors_remove:
+        for removed in data.contributors_remove:
+            unlink_contributor(edition.id, removed.name, removed.role, db)
 
     db.commit()
     db.refresh(edition)

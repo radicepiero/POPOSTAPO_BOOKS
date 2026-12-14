@@ -2,6 +2,7 @@ import json
 import logging
 import re
 import uuid as uuid_module
+from urllib.parse import urlencode
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from typing import Optional
@@ -24,6 +25,13 @@ logger = logging.getLogger("uvicorn.error")
 
 def _log_source_response(source: str, operation: str, data: dict) -> None:
     logger.info("BIBLIOGRAPHIC_RESPONSE source=%s operation=%s\n%s", source, operation, json.dumps(data, ensure_ascii=False, indent=2))
+
+
+def _log_source_request(source: str, operation: str, url: str, params: Optional[dict] = None) -> None:
+    display_params = {k: ("***" if k == "key" and v else v) for k, v in (params or {}).items()}
+    full_url = url + ("?" + urlencode(display_params) if display_params else "")
+    key_note = " [key: presente]" if (params or {}).get("key") else ""
+    logger.info("BIBLIOGRAPHIC_REQUEST source=%s operation=%s%s\n%s", source, operation, key_note, full_url)
 
 
 def extract_year(publish_date: str) -> int | None:
@@ -202,6 +210,7 @@ def _edition_default_covers(edition: Edition, db) -> list[str]:
 def _local_edition_to_dict(edition: Edition, db, owner_uuid: Optional[str] = None) -> dict:
     publisher = db.query(Publisher).filter(Publisher.id == edition.publisher_id).first() if edition.publisher_id else None
     language = db.query(Language).filter(Language.id == edition.language_id).first() if edition.language_id else None
+    edition_series = db.query(Series).filter(Series.id == edition.series_id).first() if edition.series_id else None
     # Find linked work(s) via editions_works
     edition_work = db.query(EditionsWork).filter(EditionsWork.edition_id == edition.id).first()
     work_id = edition_work.work_id if edition_work else None
@@ -367,7 +376,9 @@ def _local_edition_to_dict(edition: Edition, db, owner_uuid: Optional[str] = Non
         "print_type": source_data.get("print_type"),
         "physical_format": source_data.get("physical_format"),
         "edition_name": source_data.get("edition_name"),
-        "series": source_data.get("series"),
+        "series": [edition_series.name] if edition_series else source_data.get("series"),
+        "series_number": edition.series_number,
+        "publishing_era": edition.publishing_era,
         "publish_places": source_data.get("publish_places"),
         "ebook_access": source_data.get("ebook_access"),
         "has_fulltext": source_data.get("has_fulltext"),
@@ -500,6 +511,7 @@ def lookup_local_editions(isbn: str = "", title: Optional[str] = None, author: O
 
 def lookup_openlibrary_isbn(isbn: str) -> dict:
     try:
+        _log_source_request("open_library", "isbn", OPENLIBRARY_ISBN_URL.format(isbn=isbn))
         resp = requests.get(OPENLIBRARY_ISBN_URL.format(isbn=isbn), timeout=15)
         if resp.status_code == 404:
             return {"found": False, "source": "open_library", "reason": "ISBN not found in Open Library"}
@@ -541,11 +553,9 @@ def search_openlibrary(title: str, author: Optional[str] = None) -> dict:
     if author:
         q += f" author:{author}"
     try:
-        resp = requests.get(
-            OPENLIBRARY_SEARCH_URL,
-            params={"q": q, "fields": "key,title,author_name,editions", "limit": 10},
-            timeout=15,
-        )
+        ol_params = {"q": q, "fields": "key,title,author_name,editions", "limit": 10}
+        _log_source_request("open_library", "search", OPENLIBRARY_SEARCH_URL, ol_params)
+        resp = requests.get(OPENLIBRARY_SEARCH_URL, params=ol_params, timeout=15)
         resp.raise_for_status()
         data = resp.json()
         _log_source_response("open_library", "search", data)
@@ -571,6 +581,7 @@ def lookup_google_books_isbn(isbn: str) -> dict:
     if settings.google_books_api_key:
         params["key"] = settings.google_books_api_key
     try:
+        _log_source_request("google_books", "isbn", GOOGLE_BOOKS_ISBN_URL, params)
         resp = requests.get(GOOGLE_BOOKS_ISBN_URL, params=params, timeout=15)
         resp.raise_for_status()
         data = resp.json()
@@ -593,6 +604,7 @@ def search_google_books(title: str, author: Optional[str] = None) -> dict:
     if settings.google_books_api_key:
         params["key"] = settings.google_books_api_key
     try:
+        _log_source_request("google_books", "search", GOOGLE_BOOKS_SEARCH_URL, params)
         resp = requests.get(GOOGLE_BOOKS_SEARCH_URL, params=params, timeout=15)
         resp.raise_for_status()
         data = resp.json()

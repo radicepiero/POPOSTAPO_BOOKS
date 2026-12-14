@@ -69,7 +69,7 @@ export default function ReadingCard({ reading, onStatusChange, onDelete, onAddBo
             {reading.last_note && <p style={{ margin: '0.25rem 0', fontStyle: 'italic' }}>“{reading.last_note}”</p>}
             <p style={{ margin: '0.15rem 0' }}>
               {activityDate ? `${readingListLabels.lastUpdate}: ${formatDate(activityDate)}` : 'Data non disponibile'}
-              {reading.variant_label ? ` · ${reading.variant_label}` : ''}
+              {reading.variant_label && (reading.edition?.variants?.length ?? 0) > 1 ? ` · ${reading.variant_label}` : ''}
               {reading.bookmark_count > 0 ? ` · ${reading.bookmark_count} ${readingListLabels.bookmarkCount}` : ''}
             </p>
           </div>

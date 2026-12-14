@@ -45,7 +45,7 @@ export default function EditionImagesEditor({ existingImages = [], existingImage
     copyright: initialFiles.copyright.map((file) => ({ file, preview: URL.createObjectURL(file) })),
   }))
   const [capturing, setCapturing] = useState<EditionImageKind | null>(null)
-  const [cropImage, setCropImage] = useState<{ kind: EditionImageKind; file: File; src: string } | null>(null)
+  const [cropImage, setCropImage] = useState<{ kind: EditionImageKind; file: File; src: string; index?: number } | null>(null)
   const [lightbox, setLightbox] = useState<{ open: boolean; src: string; alt: string }>({ open: false, src: '', alt: '' })
 
   const openLightbox = (src: string, alt: string) => setLightbox({ open: true, src, alt })
@@ -60,11 +60,22 @@ export default function EditionImagesEditor({ existingImages = [], existingImage
     })
   }
 
-  const addImage = (kind: EditionImageKind, file: File) => {
+  const addImage = (kind: EditionImageKind, file: File, replaceIndex?: number) => {
     const item = { file, preview: URL.createObjectURL(file) }
-    const next = kind === 'copyright'
-      ? { ...items, copyright: [...items.copyright, item] }
-      : { ...items, [kind]: item }
+    let next: typeof items
+    if (kind === 'copyright') {
+      const list = [...items.copyright]
+      if (replaceIndex !== undefined && list[replaceIndex]) {
+        URL.revokeObjectURL(list[replaceIndex].preview)
+        list[replaceIndex] = item
+      } else {
+        list.push(item)
+      }
+      next = { ...items, copyright: list }
+    } else {
+      if (items[kind]) URL.revokeObjectURL(items[kind]!.preview)
+      next = { ...items, [kind]: item }
+    }
     setItems(next)
     emit(next)
   }
@@ -79,21 +90,24 @@ export default function EditionImagesEditor({ existingImages = [], existingImage
     emit(next)
   }
 
-  const openCropper = (kind: EditionImageKind, file?: File) => {
-    if (file) setCropImage({ kind, file, src: URL.createObjectURL(file) })
+  const openCropper = (kind: EditionImageKind, file?: File, index?: number) => {
+    if (file) setCropImage({ kind, file, src: URL.createObjectURL(file), index })
   }
 
   const finishCrop = (file: File) => {
     if (!cropImage) return
     URL.revokeObjectURL(cropImage.src)
-    addImage(cropImage.kind, file)
+    addImage(cropImage.kind, file, cropImage.index)
     setCropImage(null)
   }
 
   const cancelCrop = () => {
     if (!cropImage) return
     URL.revokeObjectURL(cropImage.src)
-    addImage(cropImage.kind, cropImage.file)
+    if (cropImage.index === undefined) {
+      // Newly picked file: keep it uncropped rather than losing it
+      addImage(cropImage.kind, cropImage.file)
+    }
     setCropImage(null)
   }
 
@@ -111,6 +125,9 @@ export default function EditionImagesEditor({ existingImages = [], existingImage
   return (
     <fieldset style={{ border: '1px solid #ddd', borderRadius: '0.4rem', padding: '0.75rem', marginTop: '0.75rem' }}>
       <legend style={{ fontSize: '0.9rem', padding: '0 0.3rem' }}>Immagini dell'edizione</legend>
+      <p style={{ fontSize: '0.78rem', color: '#8a6d00', background: '#fffbe6', border: '1px solid #f0e0a0', borderRadius: '0.4rem', padding: '0.5rem 0.6rem', margin: '0 0 0.5rem' }}>
+        Le immagini di questa sezione entrano nel catalogo generale condiviso: non includere dati personali (nomi, dediche, ex-libris) — i tuoi record personali li potrai aggiungere nella sezione copie personali.
+      </p>
       {(existingImages.length > 0 || existingImageRecords.length > 0) && (
         <div style={{ marginBottom: '0.75rem' }}>
           <strong style={{ fontSize: '0.85rem' }}>Immagini della variante</strong>
@@ -151,6 +168,7 @@ export default function EditionImagesEditor({ existingImages = [], existingImage
                 <span style={{ padding: '0.45rem', cursor: 'pointer', display: 'inline-flex', alignItems: 'center' }}><Icon name="upload" size={16} /></span>
                 <input type="file" accept="image/*" onChange={(event) => { openCropper(kind, event.target.files?.[0]); event.target.value = '' }} style={{ display: 'none' }} />
               </label>
+              {item && <button type="button" onClick={() => openCropper(kind, item.file)} aria-label={`Ritaglia ${label}`} title={`Ritaglia ${label}`} style={{ padding: '0.45rem', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><Icon name="edit" size={16} /></button>}
               {item && <button type="button" onClick={() => removeImage(kind)} aria-label={`Rimuovi ${label}`} title={`Rimuovi ${label}`} style={{ padding: '0.45rem', background: '#b00020', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><Icon name="delete" size={16} /></button>}
             </div>
           </div>
@@ -178,6 +196,7 @@ export default function EditionImagesEditor({ existingImages = [], existingImage
             {items.copyright.map((item, index) => (
               <div key={item.preview} style={{ position: 'relative' }}>
                 <img src={item.preview} alt={`Pagina dati editoriali ${index + 1}`} onDoubleClick={() => openLightbox(item.preview, `Pagina dati editoriali ${index + 1}`)} style={{ width: '55px', height: '75px', objectFit: 'contain', borderRadius: '0.3rem', cursor: 'pointer' }} />
+                <button type="button" aria-label={`Ritaglia pagina ${index + 1}`} title={`Ritaglia pagina ${index + 1}`} onClick={() => openCropper('copyright', item.file, index)} style={{ position: 'absolute', bottom: '-0.25rem', left: '-0.25rem', width: '1.1rem', height: '1.1rem', padding: 0, borderRadius: '50%', background: '#1769aa', color: '#fff', border: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><Icon name="edit" size={11} /></button>
                 <button type="button" aria-label="Rimuovi pagina" onClick={() => removeImage('copyright', index)} style={{ position: 'absolute', top: '-0.25rem', right: '-0.25rem', width: '1.1rem', height: '1.1rem', padding: 0, borderRadius: '50%', background: '#b00020', color: '#fff', fontSize: '0.7rem', border: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><Icon name="delete" size={12} /></button>
               </div>
             ))}

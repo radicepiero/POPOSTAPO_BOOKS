@@ -21,8 +21,10 @@ export default defineConfig({
           { src: '/icon-512.png', sizes: '512x512', type: 'image/png' },
         ],
       },
+      // No service worker in dev: it caches the bundle on the phone and
+      // masks code changes until the dev server is restarted.
       devOptions: {
-        enabled: true,
+        enabled: false,
       },
     }),
   ],

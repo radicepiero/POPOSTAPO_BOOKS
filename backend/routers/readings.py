@@ -10,6 +10,7 @@ from ..auth import get_current_user_uuid
 from ..database import get_db
 from ..models import Bookmark, Edition, EditionVariant, Membre, Reading
 from ..schemas import BookmarkCreate, ReadingStatusUpdate
+from ..services.enrichment import _local_edition_to_dict
 
 
 router = APIRouter(prefix="/readings", tags=["readings"])
@@ -107,7 +108,18 @@ def list_readings(
         "limit": limit,
         "offset": offset,
     }).mappings().all()
-    return {"items": [dict(row) for row in rows], "limit": limit, "offset": offset}
+    # Same serializer used by search: the card gets identical data everywhere.
+    edition_cache: dict[int, dict] = {}
+    items = []
+    for row in rows:
+        item = dict(row)
+        edition_id = item.get("edition_id")
+        if edition_id and edition_id not in edition_cache:
+            edition = db.query(Edition).filter_by(id=edition_id).first()
+            edition_cache[edition_id] = _local_edition_to_dict(edition, db) if edition else None
+        item["edition"] = edition_cache.get(edition_id) if edition_id else None
+        items.append(item)
+    return {"items": items, "limit": limit, "offset": offset}
 
 
 @router.patch("/{reading_id}/status")

@@ -55,8 +55,8 @@ class Currency(Base):
 
 class AuthorRole(Base):
     __tablename__ = "author_roles"
-    role: Mapped[str] = mapped_column(String(30), primary_key=True)
-    name_ita: Mapped[str] = mapped_column(String(30))
+    role: Mapped[str] = mapped_column(String(50), primary_key=True)
+    name_ita: Mapped[str] = mapped_column(String(50))
     applies_to: Mapped[Optional[str]] = mapped_column(String(1), nullable=True)
 
 
@@ -229,7 +229,7 @@ class WorksAuthor(Base):
     __tablename__ = "works_authors"
     work_id: Mapped[int] = mapped_column(ForeignKey("works.id"), primary_key=True)
     author_id: Mapped[int] = mapped_column(ForeignKey("authors.id"), primary_key=True)
-    role: Mapped[str] = mapped_column(String(30), ForeignKey("author_roles.role"), primary_key=True)
+    role: Mapped[str] = mapped_column(String(50), ForeignKey("author_roles.role"), primary_key=True)
 
 
 class WorksGenre(Base):
@@ -298,7 +298,7 @@ class EditionsAuthor(Base):
     __tablename__ = "editions_authors"
     edition_id: Mapped[int] = mapped_column(ForeignKey("editions.id"), primary_key=True)
     author_id: Mapped[int] = mapped_column(ForeignKey("authors.id"), primary_key=True)
-    role: Mapped[str] = mapped_column(String(30), ForeignKey("author_roles.role"), primary_key=True)
+    role: Mapped[str] = mapped_column(String(50), ForeignKey("author_roles.role"), primary_key=True)
 
 
 class EditionEdition(Base):
@@ -362,7 +362,7 @@ class EditionContent(Base):
     edition_id: Mapped[int] = mapped_column(ForeignKey("editions.id"))
     position: Mapped[int] = mapped_column(Integer, default=0)
     author_id: Mapped[Optional[int]] = mapped_column(ForeignKey("authors.id"), nullable=True)
-    role: Mapped[Optional[str]] = mapped_column(String(30), ForeignKey("author_roles.role"), nullable=True)
+    role: Mapped[Optional[str]] = mapped_column(String(50), ForeignKey("author_roles.role"), nullable=True)
     language_id: Mapped[Optional[int]] = mapped_column(ForeignKey("languages.id"), nullable=True)
     title: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     subtitle: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

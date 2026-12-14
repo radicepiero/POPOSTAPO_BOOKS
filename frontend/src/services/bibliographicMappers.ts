@@ -19,12 +19,12 @@ export interface EditionUserState {
 }
 
 export interface WorkSummary {
-  id: number
+  id?: number
   original_title: string
   original_subtitle?: string | null
   date?: { year?: number; era?: number; type?: string } | null
   language?: string | null
-  authors: AuthorReference[]
+  authors?: AuthorReference[]
   related_editions?: Candidate[]
   related_editions_count?: number
 }
@@ -64,6 +64,12 @@ export interface EditionVariant {
   covers?: string[]
 }
 
+export interface PersonalDataWarning {
+  image_role?: string
+  kind?: string
+  description?: string
+}
+
 export interface Candidate {
   source: 'google_books' | 'open_library' | 'postgresql' | 'openai_vision' | 'manual'
   record_type: 'volume' | 'edition'
@@ -90,6 +96,10 @@ export interface Candidate {
   publish_places?: string[]
   physical_format?: string
   print_type?: string
+  color?: string
+  format_note?: string
+  printing_year?: number
+  printing_number?: string
 
   isbn?: string
   isbn10?: string
@@ -101,12 +111,16 @@ export interface Candidate {
 
   pages?: number
   default_variant_id?: number | null
+  variant_label?: string | null
   variants?: EditionVariant[]
   language?: string
 
   series?: string[]
+  series_number?: number | null
+  publishing_era?: number | null
   covers?: string[]
   images?: Record<string, string | EditionVariantImage[]>
+  personal_data_warnings?: PersonalDataWarning[]
   thumbnail?: string
   preview_url?: string
   info_url?: string
@@ -130,11 +144,13 @@ export interface CopyItem {
   variant_label?: string | null
   work_id: number | null
   status: string
+  edition?: Partial<Candidate> | null
   title?: string
   author?: string
   covers?: string[] | null
   publisher?: string | null
   pages?: number | null
+  isbn?: string | null
   acquisition_date?: string
   acquisition_type_name?: string
   shelf_name?: string | null
@@ -161,6 +177,7 @@ export interface ReadingItem {
   is_inactive: boolean
   rating?: number
   is_shared: boolean
+  edition?: Partial<Candidate> | null
   title: string
   subtitle?: string
   pages?: number
@@ -173,31 +190,38 @@ export interface ReadingItem {
 }
 
 export function copyToCandidate(copy: CopyItem): Candidate {
+  const edition = copy.edition || {}
   return {
+    ...edition,
     source: 'postgresql',
     record_type: 'edition',
-    local_edition_id: copy.edition_id || undefined,
-    default_variant_id: copy.edition_variant_id || undefined,
-    title: copy.title,
-    authors: copy.author ? [copy.author] : [],
-    publisher: copy.publisher || undefined,
-    pages: copy.pages || undefined,
-    covers: copy.covers || undefined,
+    local_edition_id: copy.edition_id || edition.local_edition_id,
+    default_variant_id: copy.edition_variant_id || edition.default_variant_id,
+    variant_label: copy.variant_label || edition.variant_label,
+    title: edition.title ?? copy.title,
+    authors: edition.authors ?? (copy.author ? [copy.author] : []),
+    publisher: edition.publisher ?? copy.publisher ?? undefined,
+    pages: copy.pages || edition.pages,
+    isbn: edition.isbn ?? copy.isbn ?? undefined,
+    covers: copy.covers || edition.covers,
   }
 }
 
 export function readingToCandidate(reading: ReadingItem): Candidate {
+  const edition = reading.edition || {}
   return {
+    ...edition,
     source: 'postgresql',
     record_type: 'edition',
     local_edition_id: reading.edition_id,
-    default_variant_id: reading.edition_variant_id || undefined,
-    title: reading.title,
-    subtitle: reading.subtitle,
-    authors: reading.authors,
-    publisher: reading.publisher,
-    pages: reading.pages,
-    covers: reading.covers || undefined,
+    default_variant_id: reading.edition_variant_id || edition.default_variant_id,
+    variant_label: reading.variant_label || edition.variant_label,
+    title: edition.title ?? reading.title,
+    subtitle: edition.subtitle ?? reading.subtitle,
+    authors: edition.authors ?? reading.authors,
+    publisher: edition.publisher ?? reading.publisher,
+    pages: reading.pages || edition.pages,
+    covers: reading.covers || edition.covers,
   }
 }
 
@@ -394,6 +418,15 @@ export function mapOpenAIVisionResponse(data: any): Candidate {
       isbn10 = rawIsbn.toUpperCase()
     }
   }
+  const rawWork = data?.work
+  const work = rawWork && typeof rawWork === 'object' && (rawWork.original_title || rawWork.original_subtitle || rawWork.publication_year || rawWork.original_language)
+    ? {
+        original_title: asString(rawWork.original_title) || '',
+        original_subtitle: asString(rawWork.original_subtitle) || undefined,
+        date: toNumber(rawWork.publication_year) ? { year: toNumber(rawWork.publication_year), type: 'publication' as const } : undefined,
+        language: asString(rawWork.original_language) || undefined,
+      }
+    : undefined
   return {
     source: 'openai_vision',
     record_type: 'edition',
@@ -401,6 +434,7 @@ export function mapOpenAIVisionResponse(data: any): Candidate {
     subtitle: asString(data?.subtitle),
     authors,
     contributors,
+    work,
     publisher: asString(data?.publisher),
     year: toNumber(data?.year),
     isbn: isbn13 || isbn10,
@@ -408,9 +442,16 @@ export function mapOpenAIVisionResponse(data: any): Candidate {
     isbn13,
     language: asString(data?.language),
     series: data?.series ? [String(data.series)] : undefined,
+    series_number: toNumber(data?.series_number),
     pages: toNumber(data?.pages),
+    physical_format: asString(data?.binding),
+    color: asString(data?.color),
+    format_note: asString(data?.format_note),
+    printing_year: toNumber(data?.printing_year),
+    printing_number: asString(data?.printing_number),
     covers: ensureStringArray(data?.covers),
     images: data?.images || undefined,
+    personal_data_warnings: Array.isArray(data?.personal_data_warnings) ? data.personal_data_warnings : [],
     raw: data,
   }
 }

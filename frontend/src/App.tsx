@@ -36,7 +36,7 @@ function App() {
         <Link to="/authors" aria-label="Autori" title="Autori"><Icon name="authors" size={22} /></Link>
         <Link to="/readings" aria-label="Letture" title="Letture"><Icon name="addReading" size={22} /></Link>
         <Link to="/library" aria-label="Libreria" title="Libreria"><Icon name="library" size={22} /></Link>
-        <Link to="/login" aria-label="Login" title="Login"><Icon name="login" size={22} /></Link>
+        <Link to="/login" aria-label="Account" title="Account"><Icon name="login" size={22} /></Link>
       </nav>
       <main>
         <Routes>

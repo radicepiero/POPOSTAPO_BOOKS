@@ -43,8 +43,8 @@ CREATE TABLE currencies (
 );
 
 CREATE TABLE author_roles (
-  role VARCHAR(30) PRIMARY KEY,
-  name_ita VARCHAR(30) NOT NULL,
+  role VARCHAR(50) PRIMARY KEY,
+  name_ita VARCHAR(50) NOT NULL,
   applies_to CHAR(1)  -- W=work, E=edition, NULL=both
 );
 
@@ -205,7 +205,7 @@ CREATE TABLE works (
 CREATE TABLE works_authors (
   work_id INT NOT NULL REFERENCES works(id),
   author_id INT NOT NULL REFERENCES authors(id),
-  role VARCHAR(30) NOT NULL REFERENCES author_roles(role),
+  role VARCHAR(50) NOT NULL REFERENCES author_roles(role),
   PRIMARY KEY (work_id, author_id, role)
 );
 
@@ -276,7 +276,7 @@ CREATE TABLE editions_works (
 CREATE TABLE editions_authors (
   edition_id INT NOT NULL REFERENCES editions(id),
   author_id INT NOT NULL REFERENCES authors(id),
-  role VARCHAR(30) NOT NULL REFERENCES author_roles(role),
+  role VARCHAR(50) NOT NULL REFERENCES author_roles(role),
   PRIMARY KEY (edition_id, author_id, role)
 );
 
@@ -347,7 +347,7 @@ CREATE TABLE edition_contents (
   edition_id INT NOT NULL REFERENCES editions(id),
   position INT NOT NULL DEFAULT 0,
   author_id INT REFERENCES authors(id),
-  role VARCHAR(30) REFERENCES author_roles(role),
+  role VARCHAR(50) REFERENCES author_roles(role),
   language_id INT REFERENCES languages(id),
   title TEXT,
   subtitle TEXT,

@@ -72,7 +72,15 @@ export default function EditionCard({ candidate, onUse, onSelect, footer, useIco
       ),
     })
   }
-  if (candidate.work) {
+  const work = candidate.work
+  // Show the work only when it adds information beyond the edition itself.
+  const workIsMeaningful = work && (
+    (work.original_title || '').trim().toLowerCase() !== (candidate.title || '').trim().toLowerCase()
+    || Boolean(work.original_subtitle)
+    || Boolean(work.date?.year && work.date.year !== candidate.year)
+    || Boolean(work.language && work.language !== candidate.language)
+  )
+  if (workIsMeaningful && work) {
     details.push({
       label: (
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
@@ -81,10 +89,12 @@ export default function EditionCard({ candidate, onUse, onSelect, footer, useIco
       ),
       value: (
         <span style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.35rem' }}>
-          <Link to={`/works/${candidate.work.id}`} onClick={(event) => event.stopPropagation()}>{candidate.work.original_title}</Link>
-          {candidate.work.original_subtitle && <span>{candidate.work.original_subtitle}</span>}
-          {candidate.work.date?.year && <span>{candidate.work.date.year}</span>}
-          {candidate.work.language && <span>{candidate.work.language}</span>}
+          {work.id
+            ? <Link to={`/works/${work.id}`} onClick={(event) => event.stopPropagation()}>{work.original_title}</Link>
+            : <span>{work.original_title}</span>}
+          {work.original_subtitle && <span>{work.original_subtitle}</span>}
+          {work.date?.year && <span>{work.date.year}{work.date.era === -1 ? ' a.C.' : ''}</span>}
+          {work.language && <span>{work.language}</span>}
         </span>
       ),
     })
@@ -94,7 +104,7 @@ export default function EditionCard({ candidate, onUse, onSelect, footer, useIco
   if (candidate.isbn10 && candidate.isbn13) details.push({ label: 'Coerenza ISBN', value: isbn10To13(candidate.isbn10) === candidate.isbn13 ? 'ISBN-10 e ISBN-13 equivalenti' : 'Identificativi non equivalenti' })
   if (candidate.physical_format) details.push({ label: 'Formato', value: candidate.physical_format })
   if (candidate.edition_name?.length) details.push({ label: 'Edizione', value: candidate.edition_name.join(', ') })
-  if (candidate.series?.length) details.push({ label: 'Collana', value: candidate.series.join(', ') })
+  if (candidate.series?.length) details.push({ label: 'Collana', value: `${candidate.series.join(', ')}${candidate.series_number ? ` n. ${candidate.series_number}` : ''}` })
   if (candidate.publish_places?.length) details.push({ label: 'Luogo', value: candidate.publish_places.join(', ') })
   if (candidate.info_url) details.push({ label: 'Fonte', value: candidate.info_url })
   const userState = candidate.user_state
@@ -157,8 +167,22 @@ export default function EditionCard({ candidate, onUse, onSelect, footer, useIco
       )}
       footer={(onUse || footer) && <>{onUse && <button type="button" onClick={(event) => { event.stopPropagation(); onUse() }} aria-label={buttonLabels.useThis} title={buttonLabels.useThis} style={{ width: '100%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><Icon name={useIcon} size={18} /></button>}{footer}</>}
     >
-      <p style={{ margin: '0.55rem 0 0.25rem' }}>Editore: {candidate.publisher || candidate.publishers?.join(', ') || '—'}{candidate.year && ` (${candidate.year})`}</p>
-      <p style={{ margin: '0.25rem 0' }}>ISBN: {candidate.isbn || candidate.isbn13 || candidate.isbn10 || '—'}{candidate.pages ? ` — ${candidate.pages} pp.` : ''}{candidate.language ? ` — ${candidate.language}` : ''}</p>
+      {variant === 'mini' ? (
+        <p style={{ margin: '0.25rem 0', fontSize: '0.8rem', color: '#555' }}>
+          {[
+            candidate.publisher || candidate.publishers?.join(', '),
+            candidate.year,
+            candidate.isbn || candidate.isbn13 || candidate.isbn10,
+            candidate.pages ? `${candidate.pages} pp.` : null,
+            candidate.language,
+          ].filter(Boolean).join(' · ') || '—'}
+        </p>
+      ) : (
+        <>
+          <p style={{ margin: '0.55rem 0 0.25rem' }}>Editore: {candidate.publisher || candidate.publishers?.join(', ') || '—'}{candidate.year && ` (${candidate.year})`}</p>
+          <p style={{ margin: '0.25rem 0' }}>ISBN: {candidate.isbn || candidate.isbn13 || candidate.isbn10 || '—'}{candidate.pages ? ` — ${candidate.pages} pp.` : ''}{candidate.language ? ` — ${candidate.language}` : ''}</p>
+        </>
+      )}
       {(copiesLabel || badges.length > 0) && <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginTop: '0.5rem' }}>
         {copiesLabel && (
           <Link
@@ -171,9 +195,9 @@ export default function EditionCard({ candidate, onUse, onSelect, footer, useIco
         )}
         {badges.map((badge) => <span key={badge} style={{ padding: '0.2rem 0.45rem', borderRadius: '0.35rem', background: '#e8f5e9', color: '#2e5c30', fontSize: '0.75rem' }}>{badge}</span>)}
       </div>}
-      <p style={{ fontSize: '0.75rem', color: '#888', margin: '0.35rem 0 0' }}>{sourceLabels[candidate.source] || candidate.source}</p>
+      {variant !== 'mini' && <p style={{ fontSize: '0.75rem', color: '#888', margin: '0.35rem 0 0' }}>{sourceLabels[candidate.source] || candidate.source}</p>}
       {candidate.warnings?.map((warning) => <p key={warning} style={{ background: '#fff3cd', color: '#765c00', padding: '0.5rem', borderRadius: '0.35rem', fontSize: '0.8rem' }}>{warning}</p>)}
-      {details.length > 0 && <><button type="button" onClick={(event) => { event.stopPropagation(); setExpanded(!expanded) }} style={{ background: 'none', border: 'none', color: '#0077cc', padding: '0.25rem 0' }}>{expanded ? '− Meno dettagli' : '+ Più dettagli'}</button>{expanded && <div style={{ fontSize: '0.85rem', color: '#555' }}>{details.map((detail, index) => <p key={index} style={{ margin: '0.25rem 0' }}>{detail.label && <strong>{detail.label}: </strong>}{detail.value}</p>)}</div>}</>}
+      {variant !== 'mini' && details.length > 0 && <><button type="button" onClick={(event) => { event.stopPropagation(); setExpanded(!expanded) }} style={{ background: 'none', border: 'none', color: '#0077cc', padding: '0.25rem 0' }}>{expanded ? '− Meno dettagli' : '+ Più dettagli'}</button>{expanded && <div style={{ fontSize: '0.85rem', color: '#555' }}>{details.map((detail, index) => <p key={index} style={{ margin: '0.25rem 0' }}>{detail.label && <strong>{detail.label}: </strong>}{detail.value}</p>)}</div>}</>}
       {lightbox.open && (
         <ImageLightbox
           open={lightbox.open}

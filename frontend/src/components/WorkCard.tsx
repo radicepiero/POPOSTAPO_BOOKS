@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { AuthorReference, WorkSummary } from '../services/bibliographicMappers'
 import { editionLabels } from '../utils/labels'
 import AuthorMiniCard from './AuthorMiniCard'
+import EditionCard from './EditionCard'
 import EntityCard from './EntityCard'
 
 interface Props {
@@ -15,6 +16,7 @@ interface Props {
 
 export default function WorkCard({ work, title, originalTitle, authors, variant = 'embedded' }: Props) {
   const [showEditions, setShowEditions] = useState(false)
+  const navigate = useNavigate()
   const displayTitle = work?.original_title || originalTitle || title || editionLabels.unknownTitle
   const references: AuthorReference[] = work?.authors?.length
     ? work.authors
@@ -42,11 +44,20 @@ export default function WorkCard({ work, title, originalTitle, authors, variant 
           {showEditions && (
             <div style={{ marginTop: '0.5rem' }}>
               {related.map((edition) => (
-                <Link key={edition.local_edition_id} to={`/editions/${edition.local_edition_id}`} style={{ color: 'inherit', textDecoration: 'none' }}>
-                  <EntityCard type="edition" title={edition.title} variant="mini" aside={edition.covers?.[0] && <img src={edition.covers[0]} alt="" style={{ width: '36px', height: '50px', objectFit: 'contain' }} />}>
-                    <span style={{ color: '#666', fontSize: '0.8rem' }}>{[edition.year, edition.isbn].filter(Boolean).join(' · ')}</span>
-                  </EntityCard>
-                </Link>
+                <EditionCard
+                  key={edition.local_edition_id}
+                  variant="mini"
+                  onSelect={edition.local_edition_id ? () => navigate(`/editions/${edition.local_edition_id}`) : undefined}
+                  candidate={{
+                    source: 'postgresql',
+                    record_type: 'edition',
+                    local_edition_id: edition.local_edition_id || undefined,
+                    title: edition.title,
+                    year: edition.year,
+                    isbn: edition.isbn,
+                    covers: edition.covers,
+                  }}
+                />
               ))}
               {work?.id && relatedCount > related.length && <Link to={`/works/${work.id}`}>Vedi tutte</Link>}
             </div>

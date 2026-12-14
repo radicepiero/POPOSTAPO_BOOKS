@@ -36,7 +36,7 @@ function Confirm() {
       const candidates = data.result?.candidates || []
       const edition = candidates[proposalIndex] || data.result?.proposed_edition || {}
       setIsLocalEdition(Boolean(edition.local_edition_id))
-      setWorkTitle(edition.work_title || edition.title || '')
+      setWorkTitle(edition.work_title || '')
       setTitle(edition.title || '')
       setSubtitle(edition.subtitle || '')
       setAuthors((edition.authors || []).join(', '))

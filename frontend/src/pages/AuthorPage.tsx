@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
 import client from '../api/client'
 import AuthorCard from '../components/AuthorCard'
+import EditionCard from '../components/EditionCard'
 import EntityBadge from '../components/EntityBadge'
-import { readingStatusLabels } from '../utils/labels'
 
 interface AuthorEdition {
   edition_id: number
@@ -32,19 +32,8 @@ interface AuthorData {
   works: AuthorWork[]
 }
 
-function Badge({ type, label }: { type: 'reading' | 'copy'; label: string }) {
-  const styles: Record<string, React.CSSProperties> = {
-    reading: { background: '#e3f2fd', color: '#174a6e' },
-    copy: { background: '#e8f5e9', color: '#2e5c30' },
-  }
-  return (
-    <span style={{ fontSize: '0.75rem', padding: '0.15rem 0.4rem', borderRadius: '0.35rem', ...styles[type] }}>
-      {label}
-    </span>
-  )
-}
-
 function WorkRow({ work }: { work: AuthorWork }) {
+  const navigate = useNavigate()
   return (
     <div className="card" style={{ marginBottom: '0.75rem' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem' }}>
@@ -56,24 +45,22 @@ function WorkRow({ work }: { work: AuthorWork }) {
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
           {work.editions.map((edition) => (
-            <Link
+            <EditionCard
               key={edition.edition_id}
-              to={`/editions/${edition.edition_id}`}
-              style={{ textDecoration: 'none', color: 'inherit' }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', border: '1px solid #eee', borderRadius: '0.4rem', padding: '0.5rem', background: '#fafafa' }}>
-                <EntityBadge type="edition" size="1.35rem" />
-                {edition.cover && <img src={edition.cover} alt="" style={{ width: '36px', height: '50px', objectFit: 'contain', borderRadius: '0.25rem' }} />}
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: '0.9rem', fontWeight: 500 }}>{edition.title}</div>
-                  {edition.subtitle && <div style={{ fontSize: '0.8rem', color: '#666' }}>{edition.subtitle}</div>}
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginTop: '0.35rem' }}>
-                    {edition.reading_status && <Badge type="reading" label={readingStatusLabels[edition.reading_status] || edition.reading_status} />}
-                    {edition.has_copy && <Badge type="copy" label="In libreria" />}
-                  </div>
-                </div>
-              </div>
-            </Link>
+              variant="mini"
+              onSelect={() => navigate(`/editions/${edition.edition_id}`)}
+              candidate={{
+                source: 'postgresql',
+                record_type: 'edition',
+                local_edition_id: edition.edition_id,
+                title: edition.title,
+                subtitle: edition.subtitle || undefined,
+                covers: edition.cover ? [edition.cover] : undefined,
+                user_state: (edition.has_copy || edition.reading_status)
+                  ? { copies_count: edition.has_copy ? 1 : 0, reading_status: edition.reading_status }
+                  : null,
+              }}
+            />
           ))}
         </div>
       )}

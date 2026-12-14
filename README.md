@@ -45,17 +45,17 @@ pip install -r requirements.txt
 ## 5. Avviare il server
 
 ```bash
-uvicorn backend.main:app --reload --app-dir backend
+python -m uvicorn backend.main:app --host 0.0.0.0 --port 8002 --reload
 ```
 
-Il server sara' disponibile su `http://localhost:8000`.
+Il server sara' disponibile su `http://localhost:8002` (il proxy Vite inoltra `/api` e `/uploads` a `127.0.0.1:8002`).
 
 ## 6. Testare
 
 Healthcheck:
 
 ```bash
-curl http://localhost:8000/health
+curl http://localhost:8002/health
 ```
 
 Per testare l'inserimento di una copia serve un token JWT valido, generato dal servizio `identity` in `TENNIS_GAME_MONOREPO`.
