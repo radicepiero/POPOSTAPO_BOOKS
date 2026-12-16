@@ -772,3 +772,35 @@ class CopyEnrichmentJob(Base):
     result: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+# ============================================================
+# Shelf scan jobs
+# ============================================================
+
+class ShelfScanJob(Base):
+    __tablename__ = "shelf_scan_jobs"
+    id: Mapped[_uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid.uuid4)
+    owner_uuid: Mapped[_uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    shelf_id: Mapped[Optional[int]] = mapped_column(ForeignKey("shelves.id"), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="processing")
+    photo_count: Mapped[int] = mapped_column(Integer, default=0)
+    result_summary: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ShelfScanItem(Base):
+    __tablename__ = "shelf_scan_items"
+    id: Mapped[_uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid.uuid4)
+    job_id: Mapped[_uuid.UUID] = mapped_column(ForeignKey("shelf_scan_jobs.id", ondelete="CASCADE"), nullable=False)
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    crop_path: Mapped[str] = mapped_column(Text, nullable=False)
+    photo_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    box: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    reading: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    match: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    dedupe_key: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
